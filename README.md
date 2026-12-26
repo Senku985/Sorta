@@ -140,7 +140,8 @@ In the chat, `/file slides.pdf` sends a file and `/reply move to GET207` replies
 2. **Google Drive.** In [Google Cloud](https://console.cloud.google.com), turn on the Drive API. Set up the consent screen in Personal mode if Google offers it. Otherwise choose External, add your home page and [privacy policy](PRIVACY.md) links under Branding, and publish the app before you log in: in Testing mode the login [expires after 7 days](https://support.google.com/cloud/answer/15549945). Create an OAuth client of type "Desktop app", add its id and secret to `.env`, and run `npm run google:login`.
 3. **WhatsApp.** Create an app at [Meta for Developers](https://developers.facebook.com) and add WhatsApp. Meta gives you a free test number that can message up to five people you list, so add yourself. Create a permanent token through a system user, because the first token shown expires quickly.
 4. **Hosting.** Import the repository on [Vercel](https://vercel.com/new) and add every setting from `.env.example` except the two `OWNER_` ones.
-5. **Connect them.** In Meta's webhook settings, enter `https://<your-app>.vercel.app/webhook` and your verify token, then subscribe to `messages`.
+5. **Connect them.** In Meta's webhook settings, enter `https://<your-app>.vercel.app/webhook` and your verify token, then subscribe to `messages`. Add your privacy policy link under App settings and publish the app, because Meta may hold back messages until it is live.
+6. **Check it.** Run `npm run check`. It tests every setting and links your Meta app to your WhatsApp account, which Meta needs before it sends any messages.
 
 To leave the test number later, you need a phone number that isn't in use on WhatsApp.
 

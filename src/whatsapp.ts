@@ -40,7 +40,12 @@ export function parseWebhook(body: string): Incoming[] {
 
 function parseMessage(message: WhatsAppMessage): Incoming | undefined {
   // Reactions aren't something to keep, and answering them would waste a reply.
-  if (!message.from || message.type === 'reaction') return undefined;
+  if (message.type === 'reaction') return undefined;
+  // WhatsApp can hide the number of someone with a username, so Sorta can't tell who it is.
+  if (!message.from) {
+    console.warn(`Ignored message ${message.id}: WhatsApp did not include the sender's number.`);
+    return undefined;
+  }
   const base = { id: message.id, from: message.from, replyTo: message.context?.id };
 
   const media = message.document ?? message.image;
