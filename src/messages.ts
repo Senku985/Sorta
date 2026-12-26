@@ -1,0 +1,44 @@
+/** What the bot receives and says, in its own words rather than WhatsApp's. */
+
+export type Incoming = {
+  id: string;
+  from: string;
+  /** The message this one replies to, if any. */
+  replyTo?: string | undefined;
+} & (
+  | { type: 'text'; text: string }
+  | {
+      type: 'file';
+      kind: 'document' | 'photo';
+      mediaId: string;
+      mimeType: string;
+      name?: string | undefined;
+      caption?: string | undefined;
+    }
+  | { type: 'choice'; choiceId: string }
+  | { type: 'unsupported' }
+);
+
+export type Choice = { id: string; title: string; description?: string };
+
+export type FileContent = { name: string; mimeType: string; bytes: Uint8Array<ArrayBuffer> };
+
+export type Reply =
+  | { type: 'text'; text: string }
+  | { type: 'choices'; text: string; choices: Choice[] }
+  | { type: 'file'; kind: 'document' | 'photo'; file: FileContent; link: string };
+
+/** The chat app the bot talks through. WhatsApp in real use, a fake in tests. */
+export type Chat = {
+  download(mediaId: string): Promise<Uint8Array<ArrayBuffer>>;
+  /** Sends a reply and returns its message id. */
+  send(to: string, reply: Reply): Promise<string>;
+};
+
+/** Where files are kept. Google Drive in real use, a local folder on your laptop. */
+export type FileStore = {
+  save(folder: string, file: FileContent): Promise<string>;
+  move(fileId: string, folder: string): Promise<void>;
+  read(fileId: string): Promise<Uint8Array<ArrayBuffer>>;
+  link(fileId: string): string;
+};
