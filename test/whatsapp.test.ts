@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createApp } from '../src/routes.ts';
 import { parseWebhook } from '../src/whatsapp.ts';
 import { OWNER, startBot } from './helpers.ts';
@@ -21,8 +21,11 @@ const app = () => createApp(bot.services, { appSecret: 'app-secret', verifyToken
 test('answers a signed message and rejects an unsigned one', async () => {
   const body = webhook({ id: '1', from: OWNER, type: 'text', text: { body: 'rice, eggs' } });
 
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const forged = await app().request('/webhook', { method: 'POST', body });
   expect(forged.status).toBe(401);
+  expect(warn).toHaveBeenCalledOnce();
+  warn.mockRestore();
   expect(bot.sent).toHaveLength(0);
 
   const headers = { 'x-hub-signature-256': sign(body) };

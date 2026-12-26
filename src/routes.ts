@@ -19,6 +19,7 @@ export function createApp(
   app.post('/webhook', async (c) => {
     const body = await c.req.text();
     if (!isFromMeta(body, c.req.header('x-hub-signature-256'), secrets.appSecret)) {
+      console.warn('Rejected a webhook call: its signature does not match WHATSAPP_APP_SECRET.');
       return c.text('Bad signature', 401);
     }
     // Work before answering: a serverless host may stop as soon as we respond.
