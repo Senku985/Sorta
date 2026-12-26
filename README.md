@@ -121,7 +121,7 @@ Neon was picked over Supabase because Supabase pauses a free database after a we
 
 ## Try it on your computer
 
-You need Node 22.18 or newer in the 22 series, and Postgres. No WhatsApp or Google account is needed.
+You need Node 22.18 or newer, and Postgres. Node 26 also works, though `npm install` warns about it. No WhatsApp or Google account is needed.
 
 ```bash
 npm install
@@ -137,7 +137,7 @@ In the chat, `/file slides.pdf` sends a file and `/reply move to GET207` replies
 ## Put it on WhatsApp
 
 1. **Database.** Create a project on [Neon](https://neon.com). Put its connection string in `.env`, then run `npm run db:migrate` and `npm run db:setup`.
-2. **Google Drive.** In [Google Cloud](https://console.cloud.google.com), turn on the Drive API. Set up the consent screen in Personal mode, or External and published: in Testing mode the login [expires after 7 days](https://support.google.com/cloud/answer/15549945). Create an OAuth client of type "Desktop app", add its id and secret to `.env`, and run `npm run google:login`.
+2. **Google Drive.** In [Google Cloud](https://console.cloud.google.com), turn on the Drive API. Set up the consent screen in Personal mode if Google offers it. Otherwise choose External, add your home page and [privacy policy](PRIVACY.md) links under Branding, and publish the app before you log in: in Testing mode the login [expires after 7 days](https://support.google.com/cloud/answer/15549945). Create an OAuth client of type "Desktop app", add its id and secret to `.env`, and run `npm run google:login`.
 3. **WhatsApp.** Create an app at [Meta for Developers](https://developers.facebook.com) and add WhatsApp. Meta gives you a free test number that can message up to five people you list, so add yourself. Create a permanent token through a system user, because the first token shown expires quickly.
 4. **Hosting.** Import the repository on [Vercel](https://vercel.com/new) and add every setting from `.env.example` except the two `OWNER_` ones.
 5. **Connect them.** In Meta's webhook settings, enter `https://<your-app>.vercel.app/webhook` and your verify token, then subscribe to `messages`.
