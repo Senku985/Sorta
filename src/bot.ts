@@ -41,7 +41,11 @@ export async function handleMessage(services: Services, message: Incoming): Prom
   try {
     answer = await transaction(pool, async (db) => {
       const member = await store.lockMember(db, message.from);
-      if (!member) return undefined; // Strangers get no reply: it would cost one.
+      if (!member) {
+        // Strangers get no reply, because it would cost one. The log explains the silence.
+        console.warn(`Ignored message ${message.id}: the sender is not a Sorta user.`);
+        return undefined;
+      }
       if (!(await store.acceptMessage(db, message.id))) return undefined;
 
       const result = await decide({ db, member, services }, message);

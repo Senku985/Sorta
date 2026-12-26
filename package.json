@@ -12,6 +12,7 @@
     "chat": "node --env-file=.env scripts/chat.ts",
     "db:migrate": "node --env-file=.env scripts/migrate.ts",
     "db:setup": "node --env-file=.env scripts/setup.ts",
+    "check": "node --env-file=.env scripts/check.ts",
     "google:login": "node --env-file=.env scripts/google-login.ts",
     "typecheck": "tsc",
     "lint": "biome check .",
