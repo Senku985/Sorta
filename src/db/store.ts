@@ -1,0 +1,241 @@
+import type { Category, WordVotes } from '../sorting.ts';
+import type { Db } from './connect.ts';
+
+export type Member = { userId: number; spaceId: number };
+
+export type ItemKind = 'note' | 'document' | 'photo';
+
+export type Item = {
+  id: number;
+  kind: ItemKind;
+  title: string;
+  text: string | null;
+  createdAt: Date;
+  categoryId: number | null;
+  categoryName: string | null;
+  driveFileId: string | null;
+  fileName: string | null;
+  mimeType: string | null;
+};
+
+const selectItem = `
+  select i.id, i.kind, i.title, i.text, i.created_at as "createdAt",
+         i.category_id as "categoryId", c.name as "categoryName",
+         i.drive_file_id as "driveFileId", f.name as "fileName", f.mime_type as "mimeType"
+  from items i
+  left join categories c on c.id = i.category_id
+  left join files f on f.id = i.file_id`;
+
+/**
+ * Finds who sent a message, and locks their row until the transaction ends.
+ * The lock means one person's messages are handled one at a time, so forwarding
+ * ten PDFs at once can't create the same Drive folder twice.
+ */
+export async function lockMember(db: Db, whatsappNumber: string): Promise<Member | undefined> {
+  const { rows } = await db.query<Member>(
+    `select u.id as "userId", s.id as "spaceId"
+     from users u
+     join space_members m on m.user_id = u.id and m.role = 'owner'
+     join spaces s on s.id = m.space_id and s.kind = 'personal'
+     where u.whatsapp_number = $1
+     for update of u`,
+    [whatsappNumber],
+  );
+  return rows[0];
+}
+
+/** Records an incoming message. Returns false if it was already handled. */
+export async function acceptMessage(db: Db, messageId: string): Promise<boolean> {
+  const { rowCount } = await db.query(
+    'insert into messages (whatsapp_message_id) values ($1) on conflict do nothing',
+    [messageId],
+  );
+  return rowCount === 1;
+}
+
+/** Remembers that a message is about an item, so a reply to it can find the item. */
+export async function linkMessage(db: Db, messageId: string, itemId: number): Promise<void> {
+  await db.query(
+    `insert into messages (whatsapp_message_id, item_id) values ($1, $2)
+     on conflict (whatsapp_message_id) do update set item_id = excluded.item_id`,
+    [messageId, itemId],
+  );
+}
+
+/** Most recently used first, so the likeliest ones are easy to tap. */
+export async function listCategories(db: Db, spaceId: number): Promise<Category[]> {
+  const { rows } = await db.query<Category>(
+    `select c.id, c.name, c.kind from categories c
+     left join items i on i.category_id = c.id
+     where c.space_id = $1
+     group by c.id
+     order by max(i.created_at) desc nulls last, c.name`,
+    [spaceId],
+  );
+  return rows;
+}
+
+export async function createCategory(
+  db: Db,
+  spaceId: number,
+  name: string,
+  kind: Category['kind'],
+): Promise<Category> {
+  const { rows } = await db.query<Category>(
+    'insert into categories (space_id, name, kind) values ($1, $2, $3) returning id, name, kind',
+    [spaceId, name, kind],
+  );
+  return rows[0] as Category;
+}
+
+/**
+ * For each word in `text`, counts how often each category has used it before.
+ * Postgres reduces words to their stem, so "eggs" and "egg" count as one word.
+ */
+export async function countWordVotes(db: Db, spaceId: number, text: string): Promise<WordVotes> {
+  const { rows } = await db.query<{ word: string; categoryId: number | null; votes: number }>(
+    `with message as (
+       select word from unnest(tsvector_to_array(to_tsvector('english', $2))) word
+       where word !~ '^[0-9]'
+     ), seen as (
+       select category_id, unnest(tsvector_to_array(search)) as word
+       from items where space_id = $1 and category_id is not null and kind = 'note'
+       union all
+       select id, unnest(tsvector_to_array(to_tsvector('english', name || ' ' || starter_words)))
+       from categories where space_id = $1
+     )
+     select message.word, seen.category_id as "categoryId", count(seen.word) as votes
+     from message left join seen using (word)
+     group by message.word, seen.category_id`,
+    [spaceId, text],
+  );
+  const votes: WordVotes = new Map();
+  for (const row of rows) {
+    const word = votes.get(row.word) ?? new Map<number, number>();
+    if (row.categoryId !== null) word.set(row.categoryId, row.votes);
+    votes.set(row.word, word);
+  }
+  return votes;
+}
+
+export async function saveFileRecord(
+  db: Db,
+  file: { sha256: string; name: string; mimeType: string; sizeBytes: number },
+): Promise<number> {
+  const { rows } = await db.query<{ id: number }>(
+    `insert into files (sha256, name, mime_type, size_bytes) values ($1, $2, $3, $4)
+     on conflict (sha256) do update set sha256 = excluded.sha256
+     returning id`,
+    [file.sha256, file.name, file.mimeType, file.sizeBytes],
+  );
+  return (rows[0] as { id: number }).id;
+}
+
+export async function createItem(
+  db: Db,
+  member: Member,
+  item: {
+    kind: ItemKind;
+    title: string;
+    categoryId: number | null;
+    caption?: string | undefined;
+    text?: string | undefined;
+    fileId?: number;
+  },
+): Promise<number> {
+  const { rows } = await db.query<{ id: number }>(
+    `insert into items (space_id, added_by, kind, title, category_id, caption, text, file_id)
+     values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
+    [
+      member.spaceId,
+      member.userId,
+      item.kind,
+      item.title,
+      item.categoryId,
+      item.caption,
+      item.text,
+      item.fileId,
+    ],
+  );
+  return (rows[0] as { id: number }).id;
+}
+
+export async function setDriveFile(db: Db, itemId: number, driveFileId: string): Promise<void> {
+  await db.query('update items set drive_file_id = $2 where id = $1', [itemId, driveFileId]);
+}
+
+export async function setCategory(db: Db, itemId: number, categoryId: number): Promise<void> {
+  await db.query('update items set category_id = $2 where id = $1', [itemId, categoryId]);
+}
+
+export async function getItem(db: Db, spaceId: number, itemId: number): Promise<Item | undefined> {
+  const { rows } = await db.query<Item>(`${selectItem} where i.space_id = $1 and i.id = $2`, [
+    spaceId,
+    itemId,
+  ]);
+  return rows[0];
+}
+
+export async function getItemByMessage(
+  db: Db,
+  spaceId: number,
+  messageId: string,
+): Promise<Item | undefined> {
+  const { rows } = await db.query<Item>(
+    `${selectItem} join messages m on m.item_id = i.id
+     where i.space_id = $1 and m.whatsapp_message_id = $2`,
+    [spaceId, messageId],
+  );
+  return rows[0];
+}
+
+export async function getItemByFile(
+  db: Db,
+  spaceId: number,
+  sha256: string,
+): Promise<Item | undefined> {
+  const { rows } = await db.query<Item>(`${selectItem} where i.space_id = $1 and f.sha256 = $2`, [
+    spaceId,
+    sha256,
+  ]);
+  return rows[0];
+}
+
+/** The newest item that is still waiting for a category. */
+export async function getNewestUnsorted(db: Db, spaceId: number): Promise<Item | undefined> {
+  const { rows } = await db.query<Item>(
+    `${selectItem} where i.space_id = $1 and i.category_id is null order by i.id desc limit 1`,
+    [spaceId],
+  );
+  return rows[0];
+}
+
+/**
+ * Finds items holding all the words, or any of them if nothing holds them all.
+ * With no words, returns the newest items.
+ */
+export async function searchItems(
+  db: Db,
+  spaceId: number,
+  words: string,
+  categoryId: number | undefined,
+  limit: number,
+): Promise<Item[]> {
+  // plainto_tsquery joins words with "&" (and). Swapping in "|" (or) widens the search.
+  for (const operator of ['&', '|']) {
+    const { rows } = await db.query<Item>(
+      `with q as (
+         select replace(plainto_tsquery('english', $2)::text, '&', $5)::tsquery as query
+       )
+       ${selectItem} cross join q
+       where i.space_id = $1
+         and ($3::bigint is null or i.category_id = $3)
+         and (numnode(q.query) = 0 or i.search @@ q.query)
+       order by ts_rank(i.search, q.query) desc, i.id desc
+       limit $4`,
+      [spaceId, words, categoryId, limit, operator],
+    );
+    if (rows.length > 0) return rows;
+  }
+  return [];
+}

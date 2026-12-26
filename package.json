@@ -1,0 +1,35 @@
+{
+  "name": "sorta",
+  "version": "0.1.0",
+  "description": "A WhatsApp bot that keeps what you send it and sorts it into the right place.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "dev": "node --env-file=.env --watch scripts/serve.ts",
+    "chat": "node --env-file=.env scripts/chat.ts",
+    "db:migrate": "node --env-file=.env scripts/migrate.ts",
+    "db:setup": "node --env-file=.env scripts/setup.ts",
+    "google:login": "node --env-file=.env scripts/google-login.ts",
+    "typecheck": "tsc",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "fflate": "^0.8.4",
+    "hono": "^5.0.5",
+    "pg": "^8.23.1",
+    "unpdf": "^3.1.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "@hono/node-server": "^2.2.0",
+    "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
+    "typescript": "6.0",
+    "vitest": "^5.1.2"
+  }
+}
