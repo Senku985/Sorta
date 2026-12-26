@@ -97,7 +97,7 @@ erDiagram
 
 ### Choices worth explaining
 
-- **Files live in your own Google Drive.** It has free space, you can browse it without Sorta, and NotebookLM can read from it. Postgres only remembers what each file is and where it went.
+- **Files live in your own Google Drive.** It has free space, and you can browse it without Sorta or open the files in tools like NotebookLM. Postgres only remembers what each file is and where it went.
 - **Sorta can't see the rest of your Drive.** It asks for Google's `drive.file` permission, which only covers files it created. That also means it can't use course folders you made by hand, so it makes its own inside a `Sorta` folder.
 - **Folders are found by name.** If you delete one, Sorta makes it again. If you rename one in Drive, Sorta starts a new one with the old name.
 - **It is saved completely or not at all.** Each message is one database transaction, and the upload is the last step. If Drive is down, Sorta says so and you send it again.
@@ -118,8 +118,6 @@ Checked on 26 December 2026.
 | Google Drive | The storage in your Google account | Uploads fail and Sorta tells you |
 
 Neon was picked over Supabase because Supabase pauses a free database after a week without use, and you have to wake it by hand. Any Postgres works.
-
-**NotebookLM:** Google says NotebookLM keeps [Docs, Sheets and Slides sources](https://workspaceupdates.googleblog.com/2026/05/keep-your-sources-up-to-date-with-automatic-Drive-syncing-in-NotebookLM.html) in sync. It doesn't say the same for PDFs or for new files in a folder, so expect to add each new PDF to your notebook from Drive.
 
 ## Try it on your computer
 
