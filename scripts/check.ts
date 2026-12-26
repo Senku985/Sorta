@@ -16,8 +16,12 @@ async function check(name: string, run: () => Promise<string>): Promise<void> {
   }
 }
 
-async function meta<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const headers = { authorization: `Bearer ${setting('WHATSAPP_ACCESS_TOKEN')}` };
+async function meta<T>(
+  path: string,
+  options: RequestInit = {},
+  token = setting('WHATSAPP_ACCESS_TOKEN'),
+): Promise<T> {
+  const headers = { authorization: `Bearer ${token}` };
   const response = await fetch(`${API}/${path}`, { ...options, headers });
   const body = (await response.json()) as T & { error?: { message: string } };
   if (!response.ok) throw new Error(body.error?.message ?? `Meta said ${response.status}`);
@@ -26,6 +30,8 @@ async function meta<T>(path: string, options: RequestInit = {}): Promise<T> {
 
 type TokenInfo = {
   data: {
+    app_id: string;
+    scopes?: string[];
     expires_at?: number;
     granular_scopes?: { scope: string; target_ids?: string[] }[];
   };
@@ -65,10 +71,41 @@ await check('Your number', async () => {
 
 await check('WhatsApp token', async () => {
   const { data } = await readTokenInfo();
-  if (!data.expires_at) return 'works and does not expire';
-  throw new Error(
-    `expires ${new Date(data.expires_at * 1000).toLocaleString()}. Make one under System users`,
+  if (data.expires_at) {
+    const date = new Date(data.expires_at * 1000).toLocaleString();
+    throw new Error(`expires ${date}. Make a permanent one under System users`);
+  }
+  const needed = ['whatsapp_business_messaging', 'whatsapp_business_management'];
+  const missing = needed.filter((scope) => !data.scopes?.includes(scope));
+  if (missing.length) {
+    throw new Error(`is missing ${missing.join(' and ')}. Generate it again with both ticked`);
+  }
+  return 'works, does not expire and has both permissions';
+});
+
+type Subscription = {
+  object: string;
+  callback_url: string;
+  active: boolean;
+  fields: { name: string }[];
+};
+
+await check('Webhook', async () => {
+  const { data } = await readTokenInfo();
+  // Asking as the app itself also proves that the app secret is right.
+  const appToken = `${data.app_id}|${setting('WHATSAPP_APP_SECRET')}`;
+  const subscriptions = await meta<{ data: Subscription[] }>(
+    `${data.app_id}/subscriptions`,
+    {},
+    appToken,
   );
+  const webhook = subscriptions.data.find((s) => s.object === 'whatsapp_business_account');
+  if (!webhook) throw new Error('is not set up. Add it in Meta under Configuration');
+  if (!webhook.active) throw new Error(`${webhook.callback_url} is turned off`);
+  if (!webhook.fields.some((field) => field.name === 'messages')) {
+    throw new Error(`${webhook.callback_url} is set, but "messages" is not subscribed`);
+  }
+  return `the app secret is right, and Meta sends messages to ${webhook.callback_url}`;
 });
 
 await check('WhatsApp number', async () => {
