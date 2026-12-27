@@ -464,3 +464,40 @@ test('if Drive is down, nothing is half saved and it says so', async () => {
   expect(save).toHaveBeenCalledTimes(2);
   log.mockRestore();
 });
+
+test('the menu sends finished commands and drafts the rest', async () => {
+  await bot.text('rice, eggs, milk');
+  await bot.text('menu');
+  await bot.tap('See my categories');
+  expect(bot.lastText()).toContain('Groceries');
+
+  await bot.text('help');
+  await bot.tap('Find something');
+  expect(bot.last().reply).toMatchObject({ type: 'draft', draft: 'find ' });
+  expect(await bot.countItems()).toBe(1);
+});
+
+test("doesn't save a draft that was sent unfinished", async () => {
+  const drafts = [
+    'find ',
+    'delete category ',
+    'rename file OLD NAME to NEW NAME',
+    'rename category OLD NAME to NEW NAME',
+    'move category FROM to INTO',
+  ];
+  for (const draft of drafts) await bot.text(draft);
+  expect(bot.sent).toHaveLength(drafts.length);
+  expect(await bot.countItems()).toBe(0);
+});
+
+test("the menu fits WhatsApp's limits", async () => {
+  await bot.text('help');
+  const { reply } = bot.last();
+  if (reply.type !== 'choices') throw new Error('Expected a menu');
+  expect(reply.text.length).toBeLessThanOrEqual(4096);
+  expect(reply.choices.length).toBeLessThanOrEqual(10);
+  for (const { title, description = '' } of reply.choices) {
+    expect(title.length).toBeLessThanOrEqual(24);
+    expect(description.length).toBeLessThanOrEqual(72);
+  }
+});
