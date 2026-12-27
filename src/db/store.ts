@@ -168,6 +168,36 @@ export async function setCategory(db: Db, itemId: number, categoryId: number): P
   await db.query('update items set category_id = $2 where id = $1', [itemId, categoryId]);
 }
 
+/** Deletes an item, and the record of its file if no other item uses it. */
+export async function deleteItem(db: Db, itemId: number): Promise<void> {
+  // Keep the message ids: if WhatsApp delivers one again, the item must not come back.
+  await db.query('update messages set item_id = null where item_id = $1', [itemId]);
+  const { rows } = await db.query<{ fileId: number | null }>(
+    'delete from items where id = $1 returning file_id as "fileId"',
+    [itemId],
+  );
+  await db.query(
+    'delete from files where id = $1 and not exists (select 1 from items where file_id = $1)',
+    [rows[0]?.fileId],
+  );
+}
+
+/** How many items each category holds, fullest first. A null name means unsorted. */
+export async function countItems(
+  db: Db,
+  spaceId: number,
+): Promise<{ name: string | null; count: number }[]> {
+  const { rows } = await db.query<{ name: string | null; count: number }>(
+    `select c.name, count(*) from items i
+     left join categories c on c.id = i.category_id
+     where i.space_id = $1
+     group by c.id
+     order by c.id is null, count(*) desc, c.name`,
+    [spaceId],
+  );
+  return rows;
+}
+
 export async function getItem(db: Db, spaceId: number, itemId: number): Promise<Item | undefined> {
   const { rows } = await db.query<Item>(`${selectItem} where i.space_id = $1 and i.id = $2`, [
     spaceId,

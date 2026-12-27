@@ -73,6 +73,55 @@ test('finds files and notes', async () => {
   expect(bot.lastText()).toContain('I found nothing');
 });
 
+test('deletes a note, and a redelivered message does not bring it back', async () => {
+  const message = { id: 'note', from: OWNER, type: 'text', text: 'rice, eggs' } as const;
+  await bot.receive(message);
+  await bot.text('delete', bot.last().id);
+  expect(bot.lastText()).toBe('Deleted "rice, eggs".');
+  expect(await bot.countItems()).toBe(0);
+
+  await bot.receive(message);
+  expect(await bot.countItems()).toBe(0);
+
+  await bot.text('delete');
+  expect(bot.lastText()).toContain("can't tell which item");
+});
+
+test('deletes a file everywhere, so it can be saved again', async () => {
+  const remove = vi.spyOn(bot.services.files, 'remove');
+  await bot.file('GET209.txt', 'laplace');
+  await bot.tap('GET209');
+  await bot.text('delete', bot.last().id);
+  expect(bot.lastText()).toContain("Drive's trash");
+  await expect(bot.services.files.read(remove.mock.calls[0]?.[0] ?? '')).rejects.toThrow();
+
+  await bot.file('GET209.txt', 'laplace');
+  expect(bot.lastText()).toBe('Saved GET209.txt to GET209.');
+});
+
+test('keeps the item if Drive cannot delete its file', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  await bot.file('GET209.txt', 'laplace');
+  vi.spyOn(bot.services.files, 'remove').mockRejectedValueOnce(new Error('down'));
+  await bot.text('delete', bot.last().id);
+  expect(bot.lastText()).toContain('Something went wrong');
+  expect(await bot.countItems()).toBe(1);
+});
+
+test('lists categories with how much is in each', async () => {
+  await bot.text('list');
+  expect(bot.lastText()).toBe("You haven't saved anything yet.");
+
+  await bot.text('Groceries: rice');
+  await bot.text('Groceries: milk');
+  await bot.text('Workouts: squats');
+  await bot.text('something mysterious');
+  await bot.text('list');
+  expect(bot.lastText()).toBe(
+    'You have saved:\n• Groceries: 2\n• Workouts: 1\n• Not sorted yet: 1\n\nSend *find Groceries* to look inside.',
+  );
+});
+
 test('keeps one copy of the same file', async () => {
   await bot.file('GET209.txt', 'same');
   await bot.tap('GET209');

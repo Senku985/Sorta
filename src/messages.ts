@@ -39,6 +39,8 @@ export type Chat = {
 export type FileStore = {
   save(folder: string, file: FileContent): Promise<string>;
   move(fileId: string, folder: string): Promise<void>;
+  /** Does nothing if the file is already gone. */
+  remove(fileId: string): Promise<void>;
   read(fileId: string): Promise<Uint8Array<ArrayBuffer>>;
   link(fileId: string): string;
 };

@@ -30,6 +30,8 @@ Sorta:  [Laplace_slides.pdf]
 | Send something unclear | Asks, with its best guesses first |
 | Reply `move to GET207` to an item | Moves it, in Drive too |
 | Send `find laplace slides` | Sends the file, or a list if several match |
+| Send `list` | Shows each category and how much is in it |
+| Reply `delete` to an item | Deletes it. Files go to Drive's trash for 30 days |
 | Send the same file again | Tells you where you already have it |
 | Send a password | Refuses to keep it |
 
@@ -97,7 +99,7 @@ erDiagram
 
 ### Choices worth explaining
 
-- **Files live in your own Google Drive.** It has free space, and you can browse it without Sorta or open the files in tools like NotebookLM. Postgres only remembers what each file is and where it went.
+- **Files live in your own Google Drive.** It has free space, and you can browse it without Sorta or open the files in tools like NotebookLM. Postgres remembers what each file is and where it went. Text notes are not files, so they live in Postgres.
 - **Sorta can't see the rest of your Drive.** It asks for Google's `drive.file` permission, which only covers files it created. That also means it can't use course folders you made by hand, so it makes its own inside a `Sorta` folder.
 - **Folders are found by name.** If you delete one, Sorta makes it again. If you rename one in Drive, Sorta starts a new one with the old name.
 - **It is saved completely or not at all.** Each message is one database transaction, and the upload is the last step. If Drive is down, Sorta says so and you send it again.
