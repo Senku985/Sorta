@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -15,9 +16,14 @@ export function localFiles(root: string): FileStore {
   }
 
   return {
-    // A folder's id is its name.
-    findFolder: async (name) => name,
-    makeFolder: async (name) => name,
+    // A folder's id is its path.
+    findFolder: async (path) => (existsSync(join(root, ...path)) ? join(...path) : undefined),
+    makeFolder: async (path) => join(...path),
+    async rename(id, name) {
+      const folder = join(root, id);
+      const from = existsSync(folder) ? folder : await locate(id);
+      await rename(from, join(dirname(from), name));
+    },
     async save(folder, file) {
       const fileId = randomUUID();
       await mkdir(join(root, folder, fileId), { recursive: true });

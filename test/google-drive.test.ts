@@ -41,10 +41,10 @@ const file = { name: 'a.pdf', mimeType: 'application/pdf', bytes: new Uint8Array
 test('makes each folder once and logs in once', async () => {
   const google = fakeGoogle();
   const drive = googleDrive(login);
-  expect(await drive.findFolder('GET209')).toBeUndefined();
-  const folder = await drive.makeFolder('GET209');
-  expect(await drive.makeFolder('GET209')).toBe(folder);
-  expect(await drive.findFolder('GET209')).toBe(folder);
+  expect(await drive.findFolder(['GET209'])).toBeUndefined();
+  const folder = await drive.makeFolder(['GET209']);
+  expect(await drive.makeFolder(['GET209'])).toBe(folder);
+  expect(await drive.findFolder(['GET209'])).toBe(folder);
   expect(await drive.save(folder, file)).toBe('file-1');
 
   expect(google.folders.map((f) => [f.name, f.parent])).toEqual([
@@ -52,6 +52,21 @@ test('makes each folder once and logs in once', async () => {
     ['GET209', 'folder-1'],
   ]);
   expect(google.requests.filter((r) => r === 'POST /token')).toHaveLength(1);
+});
+
+test('makes a folder inside a folder', async () => {
+  const google = fakeGoogle();
+  const drive = googleDrive(login);
+  const maths = await drive.makeFolder(['Sister', 'Maths']);
+  await drive.makeFolder(['Sister']);
+  expect(google.folders.map((f) => [f.name, f.parent])).toEqual([
+    ['Sorta', 'root'],
+    ['Sister', 'folder-1'],
+    ['Maths', 'folder-2'],
+  ]);
+  expect(await drive.findFolder(['Sister', 'Maths'])).toBe(maths);
+  await drive.rename(maths, 'Algebra');
+  expect(google.requests.at(-1)).toBe(`PATCH /drive/v3/files/${maths}`);
 });
 
 test('moves a file, unless it is already there', async () => {

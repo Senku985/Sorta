@@ -18,7 +18,8 @@ class DriveError extends Error {
 }
 
 /**
- * Keeps files in the owner's Drive as Sorta/<category>/<file>.
+ * Keeps files in the owner's Drive as Sorta/<category>/<file>, or
+ * Sorta/<category>/<inner category>/<file>.
  *
  * The app only asks for Google's "drive.file" permission, so it can see the
  * files it created and nothing else in the Drive.
@@ -86,13 +87,25 @@ export function googleDrive(login: GoogleLogin): FileStore {
   }
 
   return {
-    async findFolder(name) {
-      const root = await findFolder(ROOT_FOLDER, 'root');
-      return root && findFolder(name, root);
+    async findFolder(path) {
+      let folderId: string | undefined = 'root';
+      for (const name of [ROOT_FOLDER, ...path]) {
+        folderId = await findFolder(name, folderId);
+        if (!folderId) return undefined;
+      }
+      return folderId;
     },
 
-    async makeFolder(name) {
-      return findOrCreateFolder(name, await findOrCreateFolder(ROOT_FOLDER, 'root'));
+    async makeFolder(path) {
+      let folderId = 'root';
+      for (const name of [ROOT_FOLDER, ...path]) {
+        folderId = await findOrCreateFolder(name, folderId);
+      }
+      return folderId;
+    },
+
+    async rename(id, name) {
+      await call(`${FILES}/${id}`, json('PATCH', { name }));
     },
 
     async save(folderId, file) {

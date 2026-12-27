@@ -122,6 +122,103 @@ test('lists categories with how much is in each', async () => {
   );
 });
 
+test('files a batch in a folder inside a folder', async () => {
+  const makeFolder = vi.spyOn(bot.services.files, 'makeFolder');
+  await bot.files({ contents: 'page 1' }, { contents: 'page 2' });
+  await bot.text('sister/maths assignment', bot.last().id);
+  expect(bot.lastText()).toBe('Saved all 2 to Sister / Maths assignment, a new category.');
+  expect(makeFolder).toHaveBeenLastCalledWith(['Sister', 'Maths assignment']);
+
+  await bot.text('Sister: call her on Sunday');
+  expect(bot.lastText()).toBe('Saved to Sister.');
+  await bot.text('list');
+  expect(bot.lastText()).toContain('• Sister: 3\n   – Maths assignment: 2\n\n');
+
+  await bot.text('find sister');
+  expect(bot.last().reply).toMatchObject({ choices: { length: 3 } });
+  for (const query of ['find Sister / Maths assignment', 'find maths assignment']) {
+    await bot.text(query);
+    expect(bot.last().reply).toMatchObject({ choices: { length: 2 } });
+  }
+
+  await bot.timePasses(600);
+  await bot.file(undefined, 'page 3');
+  await bot.tap('Maths assignment');
+  expect(bot.lastText()).toBe('Saved to Sister / Maths assignment.');
+
+  await bot.text('mysterious thing');
+  await bot.text('a / b / c', bot.last().id);
+  expect(bot.lastText()).toContain('one folder deep');
+});
+
+test('courses can each have a folder with the same name', async () => {
+  await bot.text('question one', undefined);
+  await bot.text('GET209 / Past questions', bot.last().id);
+  await bot.text('question two');
+  await bot.text('GET207 / Past questions', bot.last().id);
+  expect(bot.lastText()).toBe('Saved to GET207 / Past questions, a new category.');
+});
+
+test('moves everything in a category, then drops the empty one', async () => {
+  await bot.files({ contents: 'page 1' }, { contents: 'page 2' });
+  await bot.text('Sister assignment', bot.last().id);
+  await bot.text('move sister assignment to Sister / Maths');
+  expect(bot.lastText()).toBe('Moved all 2 to Sister / Maths, a new category.');
+  await bot.text('list');
+  expect(bot.lastText()).toContain('• Sister: 2\n   – Maths: 2\n\n');
+
+  await bot.text('something unclear');
+  expect(JSON.stringify(bot.last().reply)).not.toContain('Sister assignment');
+  await bot.text('move groceries to Sunday');
+  expect(bot.lastText()).toContain('Where should "move groceries to Sunday" go?');
+  await bot.text('move sister / maths to a / b / c');
+  expect(bot.lastText()).toContain('one folder deep');
+});
+
+test('renames a category and its folder', async () => {
+  await bot.files({ contents: 'page 1' }, { contents: 'page 2' });
+  await bot.text('Sister / Maths', bot.last().id);
+  await bot.text('rename sister / maths to algebra');
+  expect(bot.lastText()).toBe('Renamed Sister / Maths to Sister / Algebra.');
+  await bot.text('rename Sister to Ada');
+  await bot.text('list');
+  expect(bot.lastText()).toContain('• Ada: 2\n   – Algebra: 2\n\n');
+
+  // The files are where the new names say, so later ones join them.
+  await bot.timePasses(600);
+  await bot.files({ contents: 'page 3', caption: 'Ada / Algebra' });
+  expect(await bot.services.files.findFolder(['Ada', 'Algebra'])).toBeDefined();
+  await bot.text('find Ada');
+  expect(bot.last().reply).toMatchObject({ choices: { length: 3 } });
+
+  await bot.text('rename Ada to Groceries');
+  expect(bot.lastText()).toContain('You already have Groceries');
+  await bot.text('rename Workouts to Ada / Workouts');
+  expect(bot.lastText()).toContain('send *move Workouts to Ada / Workouts*');
+  await bot.text('rename nothing to Something');
+  expect(bot.lastText()).toContain('I don\'t have a category or file called "nothing"');
+});
+
+test('renames a file, keeping its ending', async () => {
+  const rename = vi.spyOn(bot.services.files, 'rename');
+  const [photo] = await bot.files({ contents: 'board' });
+  await bot.text('rename to Circuit / diagram', photo);
+  expect(bot.lastText()).toMatch(/^Renamed Photo .*\.jpg to Circuit diagram\.jpg\.$/);
+  expect(rename).toHaveBeenLastCalledWith(expect.any(String), 'Circuit diagram.jpg');
+
+  await bot.text('rename circuit diagram to Ohms law.jpg');
+  await bot.text('find ohms');
+  expect(bot.lastText()).toBe('[Ohms law.jpg]');
+
+  await bot.files({ contents: 'x' }, { contents: 'y' });
+  await bot.text('rename to Something', bot.last().id);
+  expect(bot.lastText()).toContain("can't tell which item");
+
+  await bot.files({ name: 'scan.txt', contents: '1' }, { name: 'scan.txt', contents: '2' });
+  await bot.text('rename scan.txt to Notes');
+  expect(bot.lastText()).toContain('You have 2 files called "scan.txt"');
+});
+
 test('keeps one copy of the same file', async () => {
   await bot.file('GET209.txt', 'same');
   await bot.tap('GET209');
