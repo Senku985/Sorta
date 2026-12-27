@@ -4,6 +4,7 @@ import { type Db, transaction } from './db/connect.ts';
 import type { Item, Member } from './db/store.ts';
 import * as store from './db/store.ts';
 import { extractText } from './extract-text.ts';
+import { findMenuItem, showMenu } from './menu.ts';
 import type { Chat, Choice, FileStore, Incoming, Reply } from './messages.ts';
 import {
   type Category,
@@ -50,6 +51,8 @@ const MAX_NOTE_LENGTH = 4000; // WhatsApp allows 4096 characters in a reply
 
 const HELP = `*How Sorta works*
 Send me a note, photo or file. I'll save it in the right category, or ask you which one. Send many files at once and I'll ask only once.
+
+Tap *Menu* below for buttons, or send *menu* any time.
 
 *Find things*
 • *list*: see all your categories
@@ -174,7 +177,13 @@ async function decide(context: Context, message: Exclude<Incoming, IncomingFile>
 
 async function handleText(context: Context, text: string, replyTo?: string): Promise<Answer> {
   const { db, member } = context;
-  if (/^help$/i.test(text)) return { reply: say(HELP) };
+  if (/^help$/i.test(text)) return { reply: showMenu(HELP) };
+  if (/^menu$/i.test(text)) return { reply: showMenu('What would you like to do?') };
+  // The menu types the start of these, so they can arrive unfinished.
+  if (/^find$/i.test(text)) return { reply: say('Find what? For example: *find beach*') };
+  if (/^delete\s+(category|folder)$/i.test(text)) {
+    return { reply: say('Delete which category? For example: *delete category Food*') };
+  }
   if (/^list$/i.test(text)) return list(context);
 
   if (/\b(password|passcode|pin)\b\s*(is\b|:|=)/i.test(text)) {
@@ -274,6 +283,12 @@ function askWhatNameIsFor(item: Item, name: string): Question {
 
 async function handleChoice(context: Context, choiceId: string): Promise<Answer> {
   const [action, id, ...rest] = choiceId.split(':');
+  if (action === 'menu') {
+    const item = findMenuItem(id);
+    if (!item) return { reply: showMenu('That button has changed. Pick from this menu instead.') };
+    if ('sends' in item) return handleText(context, item.sends);
+    return { reply: { type: 'draft', text: item.hint, draft: item.types } };
+  }
   if (action === 'remove-category' || action === 'keep-category') {
     return answerRemoveCategory(context, action, Number(id), Number(rest[0]));
   }

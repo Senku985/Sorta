@@ -25,7 +25,10 @@ export type FileContent = { name: string; mimeType: string; bytes: Uint8Array<Ar
 
 export type Reply =
   | { type: 'text'; text: string }
-  | { type: 'choices'; text: string; choices: Choice[] }
+  /** A list to pick from. `button` is the label that opens it. */
+  | { type: 'choices'; text: string; choices: Choice[]; button?: string }
+  /** A button that types `draft` into the person's message box, without sending it. */
+  | { type: 'draft'; text: string; draft: string }
   | { type: 'file'; kind: 'document' | 'photo'; file: FileContent; link: string };
 
 /** The chat app the bot talks through. WhatsApp in real use, a fake in tests. */

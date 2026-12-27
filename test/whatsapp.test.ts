@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createApp } from '../src/routes.ts';
-import { parseWebhook } from '../src/whatsapp.ts';
+import { parseWebhook, whatsAppChat } from '../src/whatsapp.ts';
 import { OWNER, startBot } from './helpers.ts';
 
 let bot: Awaited<ReturnType<typeof startBot>>;
@@ -71,4 +71,31 @@ test('understands each kind of WhatsApp message', () => {
 test('skips delivery receipts', () => {
   const receipt = { entry: [{ changes: [{ value: { statuses: [{ status: 'read' }] } }] }] };
   expect(parseWebhook(JSON.stringify(receipt))).toEqual([]);
+});
+
+test('a draft becomes a button that links to the chat with the text typed in', async () => {
+  const requests: { url: string; body?: string }[] = [];
+  vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+    requests.push({ url, body: options.body as string });
+    return Response.json(
+      options.method === 'POST'
+        ? { messages: [{ id: 'sent' }] }
+        : { display_phone_number: '+1 555-010-0000' },
+    );
+  });
+  try {
+    const chat = whatsAppChat('phone-id', 'token');
+    const reply = { type: 'draft', text: 'Finish this', draft: 'find ' } as const;
+    await chat.send(OWNER, reply);
+    await chat.send(OWNER, reply);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  expect(requests).toHaveLength(3); // the number is only looked up once
+  expect(JSON.parse(requests[1]?.body ?? '')).toMatchObject({
+    interactive: {
+      type: 'cta_url',
+      action: { parameters: { url: 'https://wa.me/15550100000?text=find%20' } },
+    },
+  });
 });

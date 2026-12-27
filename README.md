@@ -36,7 +36,8 @@ Sorta:  [Laplace_slides.pdf]
 | Send `rename category Repairs to Painting` | Renames it, in Drive too. `rename file scan to Week 3` works the same way |
 | Reply `rename to Week 3 slides` to an item | Renames that one |
 | Reply to a sorted file with just a name | Asks if it's a file name, a category or a note |
-| Send `help` | Explains the commands |
+| Send `help` | Explains the commands, with a menu of buttons |
+| Send `menu` | Shows just the menu. Some buttons answer at once, others type the start of a message for you to finish |
 | Send `find laplace slides` | Sends the file, or a list if several match |
 | Send `find not sorted` | Lists what still needs a category |
 | Send `list` | Shows each category, and how many files and notes are in it |
@@ -169,6 +170,7 @@ To leave the test number later, you need a phone number that isn't in use on Wha
 migrations/          the database design, in SQL
 src/sorting.ts       the sorting rules, with no database or network
 src/bot.ts           what the bot does with each message
+src/menu.ts          the buttons under "menu" and "help"
 src/db/              every database query
 src/whatsapp.ts      talking to WhatsApp
 src/google-drive.ts  talking to Google Drive

@@ -105,6 +105,25 @@ export function whatsAppChat(phoneNumberId: string, accessToken: string): Chat {
     return ((await response.json()) as { id: string }).id;
   }
 
+  // Looked up once, because the setting only holds the number's id.
+  let ownNumber: Promise<string> | undefined;
+  async function lookUpOwnNumber(): Promise<string> {
+    const response = await call(`${API}/${phoneNumberId}?fields=display_phone_number`);
+    const phone = (await response.json()) as { display_phone_number: string };
+    return phone.display_phone_number.replace(/\D/g, '');
+  }
+
+  /** WhatsApp has no "type this" button, but a link to a chat can carry a draft. */
+  async function draftLink(draft: string): Promise<string> {
+    ownNumber ??= lookUpOwnNumber();
+    try {
+      return `https://wa.me/${await ownNumber}?text=${encodeURIComponent(draft)}`;
+    } catch (error) {
+      ownNumber = undefined; // so the next tap tries again
+      throw error;
+    }
+  }
+
   async function describe(reply: Reply): Promise<object> {
     switch (reply.type) {
       case 'text':
@@ -115,7 +134,22 @@ export function whatsAppChat(phoneNumberId: string, accessToken: string): Chat {
           interactive: {
             type: 'list',
             body: { text: reply.text },
-            action: { button: 'Choose', sections: [{ title: 'Choices', rows: reply.choices }] },
+            action: {
+              button: reply.button ?? 'Choose',
+              sections: [{ title: 'Choices', rows: reply.choices }],
+            },
+          },
+        };
+      case 'draft':
+        return {
+          type: 'interactive',
+          interactive: {
+            type: 'cta_url',
+            body: { text: reply.text },
+            action: {
+              name: 'cta_url',
+              parameters: { display_text: 'Type it for me', url: await draftLink(reply.draft) },
+            },
           },
         };
       case 'file': {
