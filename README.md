@@ -20,7 +20,7 @@ Sorta:  [Laplace_slides.pdf]
 
 **Why it exists.** Course material arrives in busy WhatsApp groups and gets buried. Filing it into Drive by hand was tried first, and it was tedious enough to be worth automating.
 
-**Status.** First version, for one person. It is tested against a real Postgres and stand-ins for WhatsApp and Drive. It has not yet run against the live services.
+**Status.** First version, for one person, live since 27 December 2026 on WhatsApp's test number, Vercel, Neon and Google Drive.
 
 ## What it does
 
@@ -138,10 +138,10 @@ In the chat, `/file slides.pdf` sends a file and `/reply move to GET207` replies
 
 1. **Database.** Create a project on [Neon](https://neon.com). Put its connection string in `.env`, then run `npm run db:migrate` and `npm run db:setup`.
 2. **Google Drive.** In [Google Cloud](https://console.cloud.google.com), turn on the Drive API. Set up the consent screen in Personal mode if Google offers it. Otherwise choose External, add your home page and [privacy policy](PRIVACY.md) links under Branding, and publish the app before you log in: in Testing mode the login [expires after 7 days](https://support.google.com/cloud/answer/15549945). Create an OAuth client of type "Desktop app", add its id and secret to `.env`, and run `npm run google:login`.
-3. **WhatsApp.** Create an app at [Meta for Developers](https://developers.facebook.com) and add WhatsApp. Meta gives you a free test number that can message up to five people you list, so add yourself. Create a permanent token through a system user, because the first token shown expires quickly.
+3. **WhatsApp.** Create an app at [Meta for Developers](https://developers.facebook.com) and add WhatsApp. Meta gives you a free test number that can message up to five people you list, so add yourself. Create a permanent token through a system user, because the first token shown expires quickly. Give that user full control of the app, the WhatsApp account and the Messaging account, or replies fail with "Authorization Error".
 4. **Hosting.** Import the repository on [Vercel](https://vercel.com/new) and add every setting from `.env.example` except the two `OWNER_` ones.
 5. **Connect them.** In Meta's webhook settings, enter `https://<your-app>.vercel.app/webhook` and your verify token, then subscribe to `messages`. Add your privacy policy link under App settings and publish the app, because Meta may hold back messages until it is live.
-6. **Check it.** Run `npm run check`. It tests every setting and links your Meta app to your WhatsApp account, which Meta needs before it sends any messages.
+6. **Check it.** Run `npm run check -- <Messaging account id>`. It tests every setting and links your Meta app to your WhatsApp account, which Meta needs before it sends any messages.
 
 To leave the test number later, you need a phone number that isn't in use on WhatsApp.
 
