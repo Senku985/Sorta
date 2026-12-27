@@ -62,7 +62,8 @@ test('finds files and notes', async () => {
 
   await bot.text('find get207');
   expect(bot.last().reply).toMatchObject({ type: 'choices', choices: { length: 2 } });
-  await bot.tap('GET207 Fourier.txt');
+  expect(bot.lastText()).toContain('1. GET207 Fourier.txt\n2. GET207 Laplace_slides.txt\n');
+  await bot.tap('1');
   expect(bot.lastText()).toBe('[GET207 Fourier.txt]');
 
   await bot.text('rice, eggs, milk');
@@ -71,6 +72,15 @@ test('finds files and notes', async () => {
 
   await bot.text("find o'brien & (sons) !");
   expect(bot.lastText()).toContain('I found nothing');
+});
+
+test('lists links in full, and a tap sends only the number', async () => {
+  const link = `https://example.com/${'path/'.repeat(20)}`;
+  await bot.text(`Phone numbers: ${link}`);
+  await bot.text('Groceries: https://example.com/shop');
+  await bot.text('find example.com');
+  expect(bot.lastText()).toContain(`${link} (Phone numbers)`);
+  expect(bot.last().reply).toMatchObject({ choices: [{ title: '1' }, { title: '2' }] });
 });
 
 test('deletes a note, and a redelivered message does not bring it back', async () => {

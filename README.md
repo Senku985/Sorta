@@ -114,7 +114,7 @@ erDiagram
 - **Folders are found by name.** If you delete one, Sorta makes it again. If you rename or move one in Drive, Sorta starts a new one in the old place, so use `rename` and `move` in the chat instead.
 - **It is saved completely or not at all.** A file is uploaded first, then recorded in one database transaction. If Drive is down, nothing is recorded, Sorta says so, and you send it again.
 - **Slow work runs side by side, quick work takes turns.** Files upload to Drive at the same time. Database changes and new folders happen one at a time for each person, so forwarding ten PDFs at once can't create the same folder twice.
-- **A batch gets one reply.** Sorta waits 6 seconds after each file, and only the last one speaks up. The first version replied to every photo, and WhatsApp blocked it for sending too many messages when 64 arrived together.
+- **A batch gets one reply.** Sorta waits 20 seconds after each file, because photos can trickle in on a slow network, and only the last one speaks up. The first version replied to every photo, and WhatsApp blocked it for sending too many messages when 64 arrived together.
 - **As few replies as possible, and none to strangers.** WhatsApp charges for replies beyond a free allowance.
 
 **Built with** TypeScript, [Hono](https://hono.dev) for the web server, and plain SQL through `pg`. There is no ORM, so the database design is readable in [a few short files](migrations/).

@@ -31,8 +31,11 @@ type Answer = { reply: Reply; itemId?: number | null };
 
 type Context = { db: Db; member: Member; services: Services };
 
-/** Once no file has arrived for this long, the batch is over and gets its reply. */
-export const PAUSE_SECONDS = 6;
+/**
+ * Once no file has arrived for this long, the batch is over and gets its reply.
+ * On a slow network, photos sent together have arrived 13 seconds apart.
+ */
+export const PAUSE_SECONDS = 20;
 /** Unsorted files closer together than this are asked about, and filed, together. */
 const BATCH_GAP_SECONDS = 120;
 const MOVES_AT_ONCE = 8;
@@ -41,6 +44,7 @@ const UNSORTED_FOLDER = 'Unsorted';
 const MAX_CHOICES = 10; // WhatsApp's limit for one list
 const MAX_NAME_LENGTH = 24; // WhatsApp's limit for one list row
 const MAX_TITLE_LENGTH = 100;
+const MAX_RESULT_LENGTH = 300; // ten of these fit in one list message
 const MAX_NOTE_LENGTH = 4000; // WhatsApp allows 4096 characters in a reply
 
 const HELP = `*How Sorta works*
@@ -730,17 +734,31 @@ async function find(context: Context, query: string): Promise<Answer> {
   if (!only) return { reply: say(`I found nothing for "${shorten(query, 80)}".`) };
   if (items.length === 1) return open(context, only);
 
+  // WhatsApp posts the tapped row in the chat, so a row is only a number. The
+  // message itself has the details, and any links in it can be opened from there.
+  const lines = items.map((item, i) => {
+    const where =
+      item.categoryId === inCategory?.id ? '' : ` (${item.categoryName ?? 'not sorted yet'})`;
+    return `${i + 1}. ${describeResult(item)}${where}`;
+  });
   return {
     reply: {
       type: 'choices',
-      text: `Here's what matches "${shorten(query, 80)}". Which one?`,
-      choices: items.map((item) => ({
-        id: `open:${item.id}`,
-        title: shorten(item.title, MAX_NAME_LENGTH),
-        description: shorten(`${item.categoryName ?? UNSORTED_FOLDER} · ${item.title}`, 72),
-      })),
+      text: [
+        `Here's what matches "${shorten(query, 80)}":`,
+        ...lines,
+        '',
+        'Which one should I open?',
+      ].join('\n'),
+      choices: items.map((item, i) => ({ id: `open:${item.id}`, title: `${i + 1}` })),
     },
   };
+}
+
+/** A note's first line, long enough to keep a link whole. A file's name. */
+function describeResult(item: Item): string {
+  const firstLine = item.kind === 'note' ? item.text?.split('\n')[0] : undefined;
+  return shorten(firstLine ?? item.title, MAX_RESULT_LENGTH);
 }
 
 async function open({ services }: Context, item: Item): Promise<Answer> {
