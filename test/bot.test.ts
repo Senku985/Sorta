@@ -468,11 +468,11 @@ test('if Drive is down, nothing is half saved and it says so', async () => {
 test('the menu sends finished commands and drafts the rest', async () => {
   await bot.text('rice, eggs, milk');
   await bot.text('menu');
-  await bot.tap('See my categories');
+  await bot.tap('list');
   expect(bot.lastText()).toContain('Groceries');
 
   await bot.text('help');
-  await bot.tap('Find something');
+  await bot.tap('find');
   expect(bot.last().reply).toMatchObject({ type: 'draft', draft: 'find ' });
   expect(await bot.countItems()).toBe(1);
 });

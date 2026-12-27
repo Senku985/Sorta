@@ -52,7 +52,7 @@ const MAX_MESSAGE_LENGTH = 4096; // WhatsApp's limit. Longer text goes in severa
 const HELP = `*How Sorta works*
 Send me a note, photo or file. I'll save it in the right category, or ask you which one. Send many files at once and I'll ask only once.
 
-Tap *Menu* below for buttons, or send *menu* any time.
+Tap *Menu* below to pick a command, or send *menu* any time.
 
 *Find things*
 • *list*: see all your categories
@@ -196,7 +196,7 @@ async function decide(context: Context, message: Exclude<Incoming, IncomingFile>
 async function handleText(context: Context, text: string, replyTo?: string): Promise<Answer> {
   const { db, member } = context;
   if (/^help$/i.test(text)) return { reply: showMenu(HELP) };
-  if (/^menu$/i.test(text)) return { reply: showMenu('What would you like to do?') };
+  if (/^menu$/i.test(text)) return { reply: showMenu('Pick a command.') };
   // The menu types the start of these, so they can arrive unfinished.
   if (/^find$/i.test(text)) return { reply: say('Find what? For example: *find beach*') };
   if (/^delete\s+(category|folder)$/i.test(text)) {
@@ -304,9 +304,10 @@ async function handleChoice(context: Context, choiceId: string): Promise<Answer>
   const [action, id, ...rest] = choiceId.split(':');
   if (action === 'menu') {
     const item = findMenuItem(id);
-    if (!item) return { reply: showMenu('That button has changed. Pick from this menu instead.') };
-    if ('sends' in item) return handleText(context, item.sends);
-    return { reply: { type: 'draft', text: item.hint, draft: item.types } };
+    if (!item) return { reply: showMenu('That menu is out of date. Use this one.') };
+    if (!item.draft) return handleText(context, item.command);
+    const text = `Finish this and send it: *${item.draft.trim()}*`;
+    return { reply: { type: 'draft', text, draft: item.draft } };
   }
   if (action === 'remove-category' || action === 'keep-category') {
     return answerRemoveCategory(context, action, Number(id), Number(rest[0]));
