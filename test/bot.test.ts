@@ -334,6 +334,35 @@ test('keeps one copy of the same file', async () => {
   expect(await bot.countItems()).toBe(1);
 });
 
+test('notices a file that was deleted in Drive, and puts it back when sent again', async () => {
+  const save = vi.spyOn(bot.services.files, 'save');
+  await bot.file('scan.txt', 'laplace');
+  await bot.text('Maths', bot.last().id);
+  await bot.text('rename scan to Week 1');
+  const firstId = await save.mock.results[0]?.value;
+  await bot.services.files.remove(firstId);
+
+  await bot.text('find week 1');
+  expect(bot.lastText()).toContain('Week 1.txt was deleted in Drive.');
+  await bot.text('move to Physics', bot.last().id);
+  expect(bot.lastText()).toBe('Moved to Physics, a new category.');
+
+  await bot.files(
+    { name: 'scan.txt', contents: 'laplace' },
+    { name: 'b.txt', contents: 'laplace' },
+  );
+  expect(await bot.countItems()).toBe(1);
+  const text = await bot.text('find week 1').then(bot.lastText);
+  expect(text).toBe('[Week 1.txt]');
+  await bot.file('scan.txt', 'laplace');
+  expect(bot.lastText()).toBe('You already have this in Physics.');
+
+  await bot.services.files.remove(await save.mock.results.at(-1)?.value);
+  await bot.services.files.remove(await save.mock.results.at(-2)?.value);
+  await bot.file('scan.txt', 'laplace');
+  expect(bot.lastText()).toBe('Saved Week 1.txt to Physics.');
+});
+
 test('handles a message once, even if WhatsApp delivers it twice at the same time', async () => {
   const message = { id: 'twice', from: OWNER, type: 'text', text: 'rice, eggs' } as const;
   await Promise.all([bot.receive(message), bot.receive(message)]);

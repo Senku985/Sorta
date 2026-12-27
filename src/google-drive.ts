@@ -61,6 +61,16 @@ export function googleDrive(login: GoogleLogin): FileStore {
     }
   }
 
+  /** Undefined if the file is gone. */
+  async function callIfThere(url: string, options?: RequestInit): Promise<Response | undefined> {
+    try {
+      return await call(url, options);
+    } catch (error) {
+      if (error instanceof DriveError && error.status === 404) return undefined;
+      throw error;
+    }
+  }
+
   const json = (method: string, body: object): RequestInit => ({
     method,
     headers: { 'content-type': 'application/json' },
@@ -105,7 +115,7 @@ export function googleDrive(login: GoogleLogin): FileStore {
     },
 
     async rename(id, name) {
-      await call(`${FILES}/${id}`, json('PATCH', { name }));
+      await callIfThere(`${FILES}/${id}`, json('PATCH', { name }));
     },
 
     async save(folderId, file) {
@@ -121,7 +131,8 @@ export function googleDrive(login: GoogleLogin): FileStore {
     },
 
     async move(fileId, folderId) {
-      const file = await call(`${FILES}/${fileId}?fields=parents`);
+      const file = await callIfThere(`${FILES}/${fileId}?fields=parents`);
+      if (!file) return;
       const { parents = [] } = (await file.json()) as { parents?: string[] };
       if (parents.includes(folderId)) return;
       const change = new URLSearchParams({
@@ -133,12 +144,13 @@ export function googleDrive(login: GoogleLogin): FileStore {
 
     // Goes to Drive's trash, where it can be restored for 30 days.
     async remove(id) {
-      try {
-        await call(`${FILES}/${id}`, json('PATCH', { trashed: true }));
-      } catch (error) {
-        const isGone = error instanceof DriveError && error.status === 404;
-        if (!isGone) throw error;
-      }
+      await callIfThere(`${FILES}/${id}`, json('PATCH', { trashed: true }));
+    },
+
+    // "trashed" is also true for a file whose folder is in the trash.
+    async exists(fileId) {
+      const file = await callIfThere(`${FILES}/${fileId}?fields=trashed`);
+      return file ? !((await file.json()) as { trashed: boolean }).trashed : false;
     },
 
     async read(fileId) {

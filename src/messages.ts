@@ -35,7 +35,11 @@ export type Chat = {
   send(to: string, reply: Reply): Promise<string>;
 };
 
-/** Where files are kept. Google Drive in real use, a local folder on your laptop. */
+/**
+ * Where files are kept. Google Drive in real use, a local folder on your laptop.
+ * People can delete files there without telling Sorta, so changing a file that is
+ * gone does nothing, instead of failing.
+ */
 export type FileStore = {
   /** The id of a category's folder, if it exists. The path is like ['Home', 'Repairs']. */
   findFolder(path: string[]): Promise<string | undefined>;
@@ -45,8 +49,10 @@ export type FileStore = {
   rename(id: string, name: string): Promise<void>;
   save(folderId: string, file: FileContent): Promise<string>;
   move(fileId: string, folderId: string): Promise<void>;
-  /** Works for both files and folders. Does nothing if it is already gone. */
+  /** Works for both files and folders. */
   remove(id: string): Promise<void>;
+  /** False if the file was deleted, or is in the trash. */
+  exists(fileId: string): Promise<boolean>;
   read(fileId: string): Promise<Uint8Array<ArrayBuffer>>;
   link(fileId: string): string;
 };

@@ -100,6 +100,9 @@ test('deleting is fine with a file that is already gone, but not with other erro
     );
   failWith(404);
   await expect(googleDrive(login).remove('file-1')).resolves.toBeUndefined();
+  await expect(googleDrive(login).move('file-1', 'folder-1')).resolves.toBeUndefined();
+  expect(await googleDrive(login).exists('file-1')).toBe(false);
   failWith(500);
   await expect(googleDrive(login).remove('file-1')).rejects.toThrow('Drive said 500');
+  await expect(googleDrive(login).exists('file-1')).rejects.toThrow('Drive said 500');
 });
