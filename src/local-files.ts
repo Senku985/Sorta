@@ -15,12 +15,17 @@ export function localFiles(root: string): FileStore {
     return join(root, path);
   }
 
+  const exists = async (fileId: string) =>
+    (await readdir(root, { recursive: true })).some((path) => basename(path) === fileId);
+
   return {
+    exists,
     // A folder's id is its path.
     findFolder: async (path) => (existsSync(join(root, ...path)) ? join(...path) : undefined),
     makeFolder: async (path) => join(...path),
     async rename(id, name) {
       const folder = join(root, id);
+      if (!existsSync(folder) && !(await exists(id))) return;
       const from = existsSync(folder) ? folder : await locate(id);
       await rename(from, join(dirname(from), name));
     },
@@ -31,6 +36,7 @@ export function localFiles(root: string): FileStore {
       return fileId;
     },
     async move(fileId, folder) {
+      if (!(await exists(fileId))) return;
       const from = dirname(await locate(fileId));
       await mkdir(join(root, folder), { recursive: true });
       await rename(from, join(root, folder, fileId));

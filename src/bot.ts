@@ -344,14 +344,25 @@ async function saveFile(services: Services, message: IncomingFile): Promise<Save
   const sorted = sortFile({ ...message, text }, categories, votes);
   const name = message.name ?? nameForPhoto(message.caption, message.mimeType);
 
+  // Sorta may know this file, but it could have been deleted in Drive since.
+  // Then it goes back to where it was, under the same name.
+  const known = await store.getItemByFile(pool, member.spaceId, sha256);
+  const lost = known?.driveFileId && !(await files.exists(known.driveFileId)) ? known : undefined;
+
   let driveFileId: string | undefined;
-  if (!(await store.getItemByFile(pool, member.spaceId, sha256))) {
-    const folder = splitCategoryName(sorted.sure ? sorted.category.name : UNSORTED_FOLDER);
+  if (!known || lost) {
+    const sortedInto = sorted.sure ? sorted.category.name : null;
+    const category = lost ? lost.categoryName : sortedInto;
+    const folder = splitCategoryName(category ?? UNSORTED_FOLDER);
     const folderId =
       (await files.findFolder(folder)) ??
       (await inTurn(services, message, () => files.makeFolder(folder)));
     if (!folderId) throw new Error(`Could not make the folder ${folder.join('/')}`);
-    driveFileId = await files.save(folderId, { name, mimeType: message.mimeType, bytes });
+    driveFileId = await files.save(folderId, {
+      name: lost?.title ?? name,
+      mimeType: message.mimeType,
+      bytes,
+    });
   }
 
   let saved: SavedFile | undefined;
@@ -363,7 +374,10 @@ async function saveFile(services: Services, message: IncomingFile): Promise<Save
       if (existing) {
         await store.markSentAgain(db, existing.id);
         await store.linkMessage(db, message.id, existing.id);
-        return { itemId: existing.id, isNew: false, sorted };
+        // If two copies arrive at once, only the first one replaces the lost file.
+        const isReplaced = lost !== undefined && existing.driveFileId === lost.driveFileId;
+        if (isReplaced && driveFileId) await store.setDriveFile(db, existing.id, driveFileId);
+        return { itemId: existing.id, isNew: isReplaced, sorted };
       }
       if (!driveFileId) throw new Error('The saved copy was deleted while this one arrived');
 
@@ -856,6 +870,14 @@ function describeResult(item: Item): string {
 async function open({ services }: Context, item: Item): Promise<Answer> {
   if (!item.driveFileId || item.kind === 'note') {
     return { itemId: item.id, reply: say(shorten(item.text ?? item.title, MAX_NOTE_LENGTH)) };
+  }
+  if (!(await services.files.exists(item.driveFileId))) {
+    const text = [
+      `${item.title} was deleted in Drive.`,
+      "If it is still in the trash there, you can restore it. Or send me the file again and I'll put it back.",
+      'To make me forget it, reply *delete* to this message.',
+    ].join('\n');
+    return { itemId: item.id, reply: say(text) };
   }
   const file = {
     name: item.title,

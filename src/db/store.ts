@@ -213,6 +213,10 @@ export async function markSentAgain(db: Db, itemId: number): Promise<void> {
   await db.query('update items set created_at = clock_timestamp() where id = $1', [itemId]);
 }
 
+export async function setDriveFile(db: Db, itemId: number, driveFileId: string): Promise<void> {
+  await db.query('update items set drive_file_id = $2 where id = $1', [itemId, driveFileId]);
+}
+
 export async function setTitle(db: Db, itemId: number, title: string): Promise<void> {
   await db.query('update items set title = $2 where id = $1', [itemId, title]);
 }
