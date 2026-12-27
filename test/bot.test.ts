@@ -468,11 +468,11 @@ test('if Drive is down, nothing is half saved and it says so', async () => {
 test('the menu sends finished commands and drafts the rest', async () => {
   await bot.text('rice, eggs, milk');
   await bot.text('menu');
-  await bot.tap('See my categories');
+  await bot.tap('list');
   expect(bot.lastText()).toContain('Groceries');
 
   await bot.text('help');
-  await bot.tap('Find something');
+  await bot.tap('find');
   expect(bot.last().reply).toMatchObject({ type: 'draft', draft: 'find ' });
   expect(await bot.countItems()).toBe(1);
 });
@@ -500,4 +500,27 @@ test("the menu fits WhatsApp's limits", async () => {
     expect(title.length).toBeLessThanOrEqual(24);
     expect(description.length).toBeLessThanOrEqual(72);
   }
+});
+
+test('sends back a long note in full, in several messages', async () => {
+  const lines = Array.from({ length: 400 }, (_, i) => `${i + 1}. rice, eggs and milk`);
+  await bot.text(`Groceries:\n${lines.join('\n')}`);
+  const before = bot.sent.length;
+  await bot.text('find milk');
+
+  const parts = bot.sent
+    .slice(before)
+    .map(({ reply }) => (reply.type === 'text' ? reply.text : ''));
+  expect(parts.length).toBeGreaterThan(1);
+  for (const part of parts) expect(part.length).toBeLessThanOrEqual(4096);
+  expect(parts.join('\n')).toContain(lines.join('\n'));
+
+  // Replying to any of the parts is about the whole note.
+  await bot.text('delete', bot.sent[before]?.id);
+  expect(await bot.countItems()).toBe(0);
+});
+
+test('saves a drafted email that starts with "Find"', async () => {
+  await bot.text('Find attached my report.\n\nKind regards');
+  expect(await bot.countItems()).toBe(1);
 });

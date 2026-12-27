@@ -113,14 +113,18 @@ export function whatsAppChat(phoneNumberId: string, accessToken: string): Chat {
     return phone.display_phone_number.replace(/\D/g, '');
   }
 
-  /** WhatsApp has no "type this" button, but a link to a chat can carry a draft. */
-  async function draftLink(draft: string): Promise<string> {
+  /**
+   * WhatsApp has no "type this" button, but a link to a chat can carry a draft.
+   * The link is only a shortcut, so without it the message is still sent.
+   */
+  async function addDraftLink(text: string, draft: string): Promise<string> {
     ownNumber ??= lookUpOwnNumber();
     try {
-      return `https://wa.me/${await ownNumber}?text=${encodeURIComponent(draft)}`;
+      return `${text}\n\nhttps://wa.me/${await ownNumber}?text=${encodeURIComponent(draft)}`;
     } catch (error) {
+      console.error('Could not look up the number that Sorta sends from:', error);
       ownNumber = undefined; // so the next tap tries again
-      throw error;
+      return text;
     }
   }
 
@@ -141,17 +145,8 @@ export function whatsAppChat(phoneNumberId: string, accessToken: string): Chat {
           },
         };
       case 'draft':
-        return {
-          type: 'interactive',
-          interactive: {
-            type: 'cta_url',
-            body: { text: reply.text },
-            action: {
-              name: 'cta_url',
-              parameters: { display_text: 'Type it for me', url: await draftLink(reply.draft) },
-            },
-          },
-        };
+        // Not a link button, because those open the phone's browser first, which is slow.
+        return { type: 'text', text: { body: await addDraftLink(reply.text, reply.draft) } };
       case 'file': {
         const id = await upload(reply.file);
         return reply.kind === 'photo'

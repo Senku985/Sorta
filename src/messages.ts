@@ -27,7 +27,7 @@ export type Reply =
   | { type: 'text'; text: string }
   /** A list to pick from. `button` is the label that opens it. */
   | { type: 'choices'; text: string; choices: Choice[]; button?: string }
-  /** A button that types `draft` into the person's message box, without sending it. */
+  /** A link that types `draft` into the person's message box, without sending it. */
   | { type: 'draft'; text: string; draft: string }
   | { type: 'file'; kind: 'document' | 'photo'; file: FileContent; link: string };
 
