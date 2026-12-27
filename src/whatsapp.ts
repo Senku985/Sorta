@@ -105,29 +105,6 @@ export function whatsAppChat(phoneNumberId: string, accessToken: string): Chat {
     return ((await response.json()) as { id: string }).id;
   }
 
-  // Looked up once, because the setting only holds the number's id.
-  let ownNumber: Promise<string> | undefined;
-  async function lookUpOwnNumber(): Promise<string> {
-    const response = await call(`${API}/${phoneNumberId}?fields=display_phone_number`);
-    const phone = (await response.json()) as { display_phone_number: string };
-    return phone.display_phone_number.replace(/\D/g, '');
-  }
-
-  /**
-   * WhatsApp has no "type this" button, but a link to a chat can carry a draft.
-   * The link is only a shortcut, so without it the message is still sent.
-   */
-  async function addDraftLink(text: string, draft: string): Promise<string> {
-    ownNumber ??= lookUpOwnNumber();
-    try {
-      return `${text}\n\nhttps://wa.me/${await ownNumber}?text=${encodeURIComponent(draft)}`;
-    } catch (error) {
-      console.error('Could not look up the number that Sorta sends from:', error);
-      ownNumber = undefined; // so the next tap tries again
-      return text;
-    }
-  }
-
   async function describe(reply: Reply): Promise<object> {
     switch (reply.type) {
       case 'text':
@@ -144,9 +121,6 @@ export function whatsAppChat(phoneNumberId: string, accessToken: string): Chat {
             },
           },
         };
-      case 'draft':
-        // Not a link button, because those open the phone's browser first, which is slow.
-        return { type: 'text', text: { body: await addDraftLink(reply.text, reply.draft) } };
       case 'file': {
         const id = await upload(reply.file);
         return reply.kind === 'photo'

@@ -37,7 +37,7 @@ Sorta:  [Laplace_slides.pdf]
 | Reply `rename to Week 3 slides` to an item | Renames that one |
 | Reply to a sorted file with just a name | Asks if it's a file name, a category or a note |
 | Send `help` | Explains the commands, with the menu |
-| Send `menu` | Shows just the commands. Tapping one runs it, or gives you a link that types it for you to finish |
+| Send `menu` | Shows just the commands. Tapping one runs it, or tells you what to type |
 | Send `find laplace slides` | Sends the file, or a list if several match |
 | Send `find not sorted` | Lists what still needs a category |
 | Send `list` | Shows each category, and how many files and notes are in it |

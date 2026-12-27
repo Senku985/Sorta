@@ -1,17 +1,17 @@
 import type { Reply } from './messages.ts';
 
-/**
- * Tapping a command sends it straight away, unless it needs more words. Then
- * `draft` is typed into the message box, for the person to finish.
- */
-const MENU: { command: string; draft?: string }[] = [
+/** Tapping a command runs it, unless it needs more words. Then `hint` says what to type. */
+const MENU: { command: string; hint?: string }[] = [
   { command: 'list' },
-  { command: 'find', draft: 'find ' },
+  { command: 'find', hint: 'Send *find* and what you want, like *find beach*' },
   { command: 'find not sorted' },
-  { command: 'rename file', draft: 'rename file OLD NAME to NEW NAME' },
-  { command: 'rename category', draft: 'rename category OLD NAME to NEW NAME' },
-  { command: 'move category', draft: 'move category FROM to INTO' },
-  { command: 'delete category', draft: 'delete category ' },
+  { command: 'rename file', hint: 'Send *rename file OLD NAME to NEW NAME*' },
+  { command: 'rename category', hint: 'Send *rename category OLD NAME to NEW NAME*' },
+  { command: 'move category', hint: 'Send *move category FROM to INTO*' },
+  {
+    command: 'delete category',
+    hint: 'Send *delete category* and its name, like *delete category Food*',
+  },
   { command: 'help' },
 ];
 

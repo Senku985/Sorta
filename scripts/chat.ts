@@ -30,7 +30,6 @@ const chat: Chat = {
   send: async (_to, reply) => {
     if (reply.type === 'file') console.log(`Sorta: [sends ${reply.file.name}]`);
     else console.log(`Sorta: ${reply.text}`);
-    if (reply.type === 'draft') console.log(`  [types "${reply.draft}" for you]`);
     choices = reply.type === 'choices' ? reply.choices : [];
     choices.forEach((choice, i) => {
       console.log(

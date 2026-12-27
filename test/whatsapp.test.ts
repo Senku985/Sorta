@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createApp } from '../src/routes.ts';
-import { parseWebhook, whatsAppChat } from '../src/whatsapp.ts';
+import { parseWebhook } from '../src/whatsapp.ts';
 import { OWNER, startBot } from './helpers.ts';
 
 let bot: Awaited<ReturnType<typeof startBot>>;
@@ -71,31 +71,4 @@ test('understands each kind of WhatsApp message', () => {
 test('skips delivery receipts', () => {
   const receipt = { entry: [{ changes: [{ value: { statuses: [{ status: 'read' }] } }] }] };
   expect(parseWebhook(JSON.stringify(receipt))).toEqual([]);
-});
-
-test('a draft becomes a link to the chat with the text typed in', async () => {
-  const bodies: string[] = [];
-  let lookups = 0;
-  vi.stubGlobal('fetch', async (_url: string, options: RequestInit) => {
-    if (options.method === 'POST') {
-      bodies.push(JSON.parse(options.body as string).text.body);
-      return Response.json({ messages: [{ id: 'sent' }] });
-    }
-    lookups += 1;
-    if (lookups === 1) return new Response('Try later', { status: 500 });
-    return Response.json({ display_phone_number: '+1 555-010-0000' });
-  });
-  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-  try {
-    const chat = whatsAppChat('phone-id', 'token');
-    const reply = { type: 'draft', text: 'Finish this', draft: 'find ' } as const;
-    for (let i = 0; i < 3; i += 1) await chat.send(OWNER, reply);
-  } finally {
-    vi.unstubAllGlobals();
-    error.mockRestore();
-  }
-  const withLink = 'Finish this\n\nhttps://wa.me/15550100000?text=find%20';
-  // The first lookup failed, the second worked, and the third wasn't needed.
-  expect(bodies).toEqual(['Finish this', withLink, withLink]);
-  expect(lookups).toBe(2);
 });
