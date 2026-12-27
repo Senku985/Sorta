@@ -465,7 +465,7 @@ test('if Drive is down, nothing is half saved and it says so', async () => {
   log.mockRestore();
 });
 
-test('the menu sends finished commands and drafts the rest', async () => {
+test('the menu runs a command, or says what to type', async () => {
   await bot.text('rice, eggs, milk');
   await bot.text('menu');
   await bot.tap('list');
@@ -473,20 +473,18 @@ test('the menu sends finished commands and drafts the rest', async () => {
 
   await bot.text('help');
   await bot.tap('find');
-  expect(bot.last().reply).toMatchObject({ type: 'draft', draft: 'find ' });
-  expect(await bot.countItems()).toBe(1);
+  expect(bot.lastText()).toContain('find beach');
 });
 
-test("doesn't save a draft that was sent unfinished", async () => {
-  const drafts = [
-    'find ',
-    'delete category ',
-    'rename file OLD NAME to NEW NAME',
-    'rename category OLD NAME to NEW NAME',
-    'move category FROM to INTO',
-  ];
-  for (const draft of drafts) await bot.text(draft);
-  expect(bot.sent).toHaveLength(drafts.length);
+test("doesn't save an unfinished command", async () => {
+  const commands = ['Find', 'rename file', 'rename category', 'move category', 'delete category'];
+  for (const command of commands) {
+    await bot.text(command);
+    expect(bot.lastText()).toMatch(/^Send \*/);
+  }
+  // Sent exactly as the hint shows it.
+  await bot.text('rename file OLD NAME to NEW NAME');
+  await bot.text('move category FROM to INTO');
   expect(await bot.countItems()).toBe(0);
 });
 

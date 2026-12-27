@@ -197,11 +197,9 @@ async function handleText(context: Context, text: string, replyTo?: string): Pro
   const { db, member } = context;
   if (/^help$/i.test(text)) return { reply: showMenu(HELP) };
   if (/^menu$/i.test(text)) return { reply: showMenu('Pick a command.') };
-  // The menu types the start of these, so they can arrive unfinished.
-  if (/^find$/i.test(text)) return { reply: say('Find what? For example: *find beach*') };
-  if (/^delete\s+(category|folder)$/i.test(text)) {
-    return { reply: say('Delete which category? For example: *delete category Food*') };
-  }
+  // A command on its own is unfinished, not a note.
+  const hint = findMenuItem(text.toLowerCase())?.hint;
+  if (hint) return { reply: say(hint) };
   if (/^list$/i.test(text)) return list(context);
 
   if (/\b(password|passcode|pin)\b\s*(is\b|:|=)/i.test(text)) {
@@ -305,9 +303,7 @@ async function handleChoice(context: Context, choiceId: string): Promise<Answer>
   if (action === 'menu') {
     const item = findMenuItem(id);
     if (!item) return { reply: showMenu('That menu is out of date. Use this one.') };
-    if (!item.draft) return handleText(context, item.command);
-    const text = `Finish this and send it: *${item.draft.trim()}*`;
-    return { reply: { type: 'draft', text, draft: item.draft } };
+    return item.hint ? { reply: say(item.hint) } : handleText(context, item.command);
   }
   if (action === 'remove-category' || action === 'keep-category') {
     return answerRemoveCategory(context, action, Number(id), Number(rest[0]));
