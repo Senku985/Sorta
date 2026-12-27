@@ -67,7 +67,9 @@ function read(line: string): Incoming {
 }
 
 const pool = connect(setting('DATABASE_URL'));
-const services = { pool, chat, files: localFiles('local-files') };
+// You type one file at a time here, so there is no batch to wait for.
+const afterPause = (work: () => Promise<void>) => work();
+const services = { pool, chat, files: localFiles('local-files'), afterPause };
 
 console.log(`Type a note, or:
   /file notes.pdf optional caption   send a file (put "quotes" round a path with spaces)

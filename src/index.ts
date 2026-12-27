@@ -1,5 +1,8 @@
 // Vercel needs to see "hono" imported here to recognise the entry file.
+import { setTimeout as sleep } from 'node:timers/promises';
+import { waitUntil } from '@vercel/functions';
 import type { Hono } from 'hono';
+import { PAUSE_SECONDS } from './bot.ts';
 import { setting } from './config.ts';
 import { connect } from './db/connect.ts';
 import { googleDrive } from './google-drive.ts';
@@ -15,6 +18,8 @@ const app: Hono = createApp(
       clientSecret: setting('GOOGLE_CLIENT_SECRET'),
       refreshToken: setting('GOOGLE_REFRESH_TOKEN'),
     }),
+    // Vercel stops a function once it has answered, unless told to wait for something.
+    afterPause: (work) => waitUntil(sleep(PAUSE_SECONDS * 1000).then(work)),
   },
   { appSecret: setting('WHATSAPP_APP_SECRET'), verifyToken: setting('WHATSAPP_VERIFY_TOKEN') },
 );

@@ -137,10 +137,78 @@ test('handles a message once, even if WhatsApp delivers it twice at the same tim
   expect(await bot.countItems()).toBe(1);
 });
 
-test('copes with many files forwarded at once', async () => {
-  await Promise.all(Array.from({ length: 25 }, (_, i) => bot.file(`${i}.txt`, `file ${i}`)));
-  expect(bot.sent).toHaveLength(25);
-  expect(await bot.countItems()).toBe(25);
+const photos = (count: number) =>
+  Array.from({ length: count }, (_, i) => ({ contents: `photo ${i}` }));
+
+test('asks once about a batch, and one tap files all of it', async () => {
+  await bot.files(...photos(64));
+  expect(bot.sent).toHaveLength(1);
+  expect(bot.lastText()).toContain('Where should these 64 photos go?');
+
+  await bot.tap('Groceries');
+  expect(bot.lastText()).toBe('Saved all 64 to Groceries.');
+  await bot.text('list');
+  expect(bot.lastText()).toContain('• Groceries: 64\n\n');
+});
+
+test('a batch can go to a new category, except the ones you move yourself', async () => {
+  const [first] = await bot.files(...photos(5));
+  const question = bot.last().id;
+  await bot.text('move to GET207', first);
+  expect(bot.lastText()).toBe('Saved to GET207, a new category.');
+
+  await bot.text('delete', question);
+  expect(bot.lastText()).toContain("can't tell which item");
+  await bot.text('move to ENT211', question);
+  expect(bot.lastText()).toBe('Saved all 4 to ENT211, a new category.');
+  await bot.text('list');
+  expect(bot.lastText()).toContain('• ENT211: 4\n• GET207: 1\n\n');
+});
+
+test('typing a known category files the newest batch, but not older ones', async () => {
+  await bot.files(...photos(3));
+  await bot.timePasses(600);
+  await bot.files({ contents: 'a' }, { contents: 'b' });
+  await bot.text('groceries');
+  expect(bot.lastText()).toBe('Saved all 2 to Groceries.');
+});
+
+test('sums up a batch it can sort, and asks about the rest', async () => {
+  await bot.file('GET209.txt', 'first');
+  await bot.tap('GET209');
+  await bot.timePasses(600);
+
+  await bot.files(
+    { name: 'GET209 a.txt', contents: 'a' },
+    { name: 'GET209 b.txt', contents: 'b' },
+    { name: 'scan.txt', contents: 'c' },
+  );
+  expect(bot.lastText()).toMatch(/^Sorted 2 files: GET209 \(2\)\.\n\nWhere should "scan.txt" go/);
+  await bot.tap('GET209');
+  await bot.timePasses(600);
+
+  // The same files again: one reply, and nothing saved twice.
+  const before = bot.sent.length;
+  await bot.files({ name: 'x.txt', contents: 'a' }, { name: 'y.txt', contents: 'b' });
+  expect(bot.lastText()).toBe('Sorted 2 files: GET209 (2).');
+  expect(bot.sent).toHaveLength(before + 1);
+  expect(await bot.countItems()).toBe(4);
+});
+
+test('offers every category, even if the last file sorted itself', async () => {
+  await bot.file('scan.txt', 'unclear');
+  await bot.files({ name: 'other.txt', contents: 'x' }, { contents: 'y', caption: 'groceries' });
+  expect(bot.last().reply).toMatchObject({ type: 'choices', choices: { length: 3 } });
+  await bot.tap('Workouts');
+  expect(bot.lastText()).toBe('Saved all 2 to Workouts.');
+});
+
+test('the same file twice in one batch is saved once, with no stray copy', async () => {
+  const save = vi.spyOn(bot.services.files, 'save');
+  const remove = vi.spyOn(bot.services.files, 'remove');
+  await bot.files({ contents: 'same' }, { contents: 'same' });
+  expect(await bot.countItems()).toBe(1);
+  expect(save.mock.calls.length - remove.mock.calls.length).toBe(1);
 });
 
 test('ignores strangers and never keeps passwords', async () => {

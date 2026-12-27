@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { handleMessage, type Services } from '../src/bot.ts';
+import { handleMessage, PAUSE_SECONDS, type Services } from '../src/bot.ts';
 import { connect } from '../src/db/connect.ts';
 import { migrate } from '../src/db/migrate.ts';
 import { setUpOwner } from '../src/db/owner.ts';
@@ -27,7 +27,11 @@ export async function startBot() {
 
   const uploads = new Map<string, Uint8Array<ArrayBuffer>>();
   const sent: { id: string; reply: Reply }[] = [];
+  const paused: (() => Promise<void>)[] = [];
   const services: Services = {
+    afterPause: (work) => {
+      paused.push(work);
+    },
     pool,
     files: localFiles(await mkdtemp(join(tmpdir(), 'sorta-'))),
     chat: {
@@ -50,6 +54,10 @@ export async function startBot() {
     return message;
   };
 
+  /** Pretends everything so far was sent this long ago. */
+  const timePasses = (seconds: number) =>
+    pool.query('update items set created_at = created_at - make_interval(secs => $1)', [seconds]);
+
   return {
     services,
     sent,
@@ -61,19 +69,29 @@ export async function startBot() {
     receive: (message: Incoming) => handleMessage(services, message),
     text: (text: string, replyTo?: string) =>
       handleMessage(services, { id: randomUUID(), from: OWNER, type: 'text', text, replyTo }),
-    file: (name: string | undefined, contents: string, caption?: string) => {
-      const mediaId = randomUUID();
-      uploads.set(mediaId, new TextEncoder().encode(contents));
-      return handleMessage(services, {
-        id: randomUUID(),
-        from: OWNER,
-        type: 'file',
-        kind: name ? 'document' : 'photo',
-        mediaId,
-        mimeType: name ? 'text/plain' : 'image/jpeg',
-        name,
-        caption,
+    /** Sends files all at once, then lets the pause end. Returns their message ids. */
+    files: async (...files: { name?: string; contents: string; caption?: string }[]) => {
+      const messages = files.map(({ name, contents, caption }): Incoming => {
+        const mediaId = randomUUID();
+        uploads.set(mediaId, new TextEncoder().encode(contents));
+        return {
+          id: randomUUID(),
+          from: OWNER,
+          type: 'file',
+          kind: name ? 'document' : 'photo',
+          mediaId,
+          mimeType: name ? 'text/plain' : 'image/jpeg',
+          name,
+          caption,
+        };
       });
+      await Promise.all(messages.map((message) => handleMessage(services, message)));
+      await timePasses(PAUSE_SECONDS);
+      await Promise.all(paused.splice(0).map((work) => work()));
+      return messages.map((message) => message.id);
+    },
+    file(name: string | undefined, contents: string, caption?: string) {
+      return this.files({ contents, ...(name && { name }), ...(caption && { caption }) });
     },
     tap: (title: string) => {
       const { reply } = last();
@@ -87,6 +105,7 @@ export async function startBot() {
       });
     },
     countItems: async () => (await pool.query('select 1 from items')).rowCount,
+    timePasses,
     stop: () => pool.end(),
   };
 }

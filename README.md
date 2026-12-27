@@ -28,6 +28,8 @@ Sorta:  [Laplace_slides.pdf]
 |---|---|
 | Send a note, photo or file | Saves it, and says where |
 | Send something unclear | Asks, with its best guesses first |
+| Send many files at once | Replies once, and asks one question about all the unclear ones |
+| Type a category's name after being asked | Files everything it just asked about |
 | Reply `move to GET207` to an item | Moves it, in Drive too |
 | Send `find laplace slides` | Sends the file, or a list if several match |
 | Send `list` | Shows each category and how much is in it |
@@ -93,7 +95,7 @@ erDiagram
 - **Categories are rows, not code.** Adding "Recipes" doesn't change the app.
 - **One category per item.** This keeps sorting and Drive folders simple. An empty category means "still need to ask".
 - **Files are separate from items.** Sharing a file with a class later adds a second item that points to the same file.
-- **`messages` does two jobs.** WhatsApp can deliver a message twice, and the primary key makes it count once. It also lets `move to GET207` find the item you replied to.
+- **`messages` does two jobs.** WhatsApp can deliver a message twice, and the primary key makes it count once. It also lets `move to GET207` find the item you replied to. A question about a whole batch has no single item, so that column stays empty.
 
 **Class spaces are ready in the data, not in the bot.** A class space has a level, a session (like 2026/27) and a status. When a class moves on, its space can be archived and juniors can join it as readers. Only owners and editors will be able to add things.
 
@@ -102,9 +104,10 @@ erDiagram
 - **Files live in your own Google Drive.** It has free space, and you can browse it without Sorta or open the files in tools like NotebookLM. Postgres remembers what each file is and where it went. Text notes are not files, so they live in Postgres.
 - **Sorta can't see the rest of your Drive.** It asks for Google's `drive.file` permission, which only covers files it created. That also means it can't use course folders you made by hand, so it makes its own inside a `Sorta` folder.
 - **Folders are found by name.** If you delete one, Sorta makes it again. If you rename one in Drive, Sorta starts a new one with the old name.
-- **It is saved completely or not at all.** Each message is one database transaction, and the upload is the last step. If Drive is down, Sorta says so and you send it again.
-- **One person's messages are handled in turn.** Forwarding ten PDFs at once can't create the same folder twice.
-- **One reply per message, and none to strangers.** WhatsApp charges for replies beyond a free allowance.
+- **It is saved completely or not at all.** A file is uploaded first, then recorded in one database transaction. If Drive is down, nothing is recorded, Sorta says so, and you send it again.
+- **Slow work runs side by side, quick work takes turns.** Files upload to Drive at the same time. Database changes and new folders happen one at a time for each person, so forwarding ten PDFs at once can't create the same folder twice.
+- **A batch gets one reply.** Sorta waits 6 seconds after each file, and only the last one speaks up. The first version replied to every photo, and WhatsApp blocked it for sending too many messages when 64 arrived together.
+- **As few replies as possible, and none to strangers.** WhatsApp charges for replies beyond a free allowance.
 
 **Built with** TypeScript, [Hono](https://hono.dev) for the web server, and plain SQL through `pg`. There is no ORM, so the database design is readable in [one file](migrations/001_first_version.sql).
 

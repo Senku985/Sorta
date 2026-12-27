@@ -4,7 +4,7 @@ import { type Db, transaction } from './db/connect.ts';
 import type { Item, Member } from './db/store.ts';
 import * as store from './db/store.ts';
 import { extractText } from './extract-text.ts';
-import type { Chat, FileStore, Incoming, Reply } from './messages.ts';
+import type { Chat, Choice, FileStore, Incoming, Reply } from './messages.ts';
 import {
   type Category,
   findCategoryByName,
@@ -14,12 +14,26 @@ import {
   sortNote,
 } from './sorting.ts';
 
-export type Services = { pool: pg.Pool; chat: Chat; files: FileStore };
+export type Services = {
+  pool: pg.Pool;
+  chat: Chat;
+  files: FileStore;
+  /** Runs `work` in PAUSE_SECONDS, once a batch of files has had time to arrive. */
+  afterPause(work: () => Promise<void>): Promise<void> | void;
+};
 
-/** What to say back, and which item it is about. */
-type Answer = { reply: Reply; itemId?: number };
+type IncomingFile = Extract<Incoming, { type: 'file' }>;
+
+/** What to say back, and which item it is about. An empty item means a whole batch. */
+type Answer = { reply: Reply; itemId?: number | null };
 
 type Context = { db: Db; member: Member; services: Services };
+
+/** Once no file has arrived for this long, the batch is over and gets its reply. */
+export const PAUSE_SECONDS = 6;
+/** Unsorted files closer together than this are asked about, and filed, together. */
+const BATCH_GAP_SECONDS = 120;
+const MOVES_AT_ONCE = 8;
 
 const UNSORTED_FOLDER = 'Unsorted';
 const MAX_CHOICES = 10; // WhatsApp's limit for one list
@@ -31,6 +45,7 @@ const HELP = `Send me a note, photo or file and I'll sort it.
 • *find* laplace slides: search what you saved
 • *list*: see your categories and how much is in each
 • Reply *move to GET207* to something to refile it
+• Send many files at once and I'll ask about them once
 • Reply *delete* to something to remove it
 • Start a note with *Groceries:* to choose where it goes`;
 
@@ -41,31 +56,73 @@ const say = (text: string): Reply => ({ type: 'text', text });
 
 /** Handles one incoming message from start to finish. Never throws. */
 export async function handleMessage(services: Services, message: Incoming): Promise<void> {
-  const { pool, chat } = services;
+  if (message.type === 'file') return handleFile(services, message);
+
+  await respond(services, message, () =>
+    inTurn(services, message, async (context) => {
+      if (!(await store.acceptMessage(context.db, message.id))) return undefined;
+      const answer = await decide(context, message);
+      if (answer.itemId) await store.linkMessage(context.db, message.id, answer.itemId);
+      return answer;
+    }),
+  );
+}
+
+/** Saves a file now, but answers after a pause, so a batch gets one reply. */
+async function handleFile(services: Services, message: IncomingFile): Promise<void> {
+  await respond(services, message, async () => {
+    const saved = await saveFile(services, message);
+    if (saved) {
+      await services.afterPause(() =>
+        respond(services, message, () =>
+          inTurn(services, message, (context) => reportBatch(context, saved)),
+        ),
+      );
+    }
+    return undefined;
+  });
+}
+
+/** Runs `work` in one transaction, after any other work for the same person. */
+async function inTurn<T>(
+  services: Services,
+  message: Incoming,
+  work: (context: Context) => Promise<T>,
+): Promise<T | undefined> {
+  return transaction(services.pool, async (db) => {
+    const member = await store.lockMember(db, message.from);
+    if (member) return work({ db, member, services });
+    warnAboutStranger(message);
+    return undefined;
+  });
+}
+
+/** Strangers get no reply, because it would cost one. The log explains the silence. */
+function warnAboutStranger(message: Incoming): void {
+  console.warn(`Ignored message ${message.id}: the sender is not a Sorta user.`);
+}
+
+/** Sends the answer that `work` comes up with, or an apology if it fails. */
+async function respond(
+  { pool, chat }: Services,
+  message: Incoming,
+  work: () => Promise<Answer | undefined>,
+): Promise<void> {
   let answer: Answer | undefined;
   try {
-    answer = await transaction(pool, async (db) => {
-      const member = await store.lockMember(db, message.from);
-      if (!member) {
-        // Strangers get no reply, because it would cost one. The log explains the silence.
-        console.warn(`Ignored message ${message.id}: the sender is not a Sorta user.`);
-        return undefined;
-      }
-      if (!(await store.acceptMessage(db, message.id))) return undefined;
-
-      const result = await decide({ db, member, services }, message);
-      if (result.itemId) await store.linkMessage(db, message.id, result.itemId);
-      return result;
-    });
+    answer = await work();
   } catch (error) {
     console.error(`Could not handle message ${message.id}:`, error);
-    answer = { reply: say("Something went wrong and I couldn't do that. Please send it again.") };
+    const what = message.type === 'file' && message.name ? ` with ${message.name}` : '';
+    answer = {
+      reply: say(`Something went wrong${what} and I couldn't do that. Please send it again.`),
+    };
   }
   if (!answer) return;
 
   try {
     const replyId = await sendReply(chat, message.from, answer.reply);
-    if (answer.itemId) await store.linkMessage(pool, replyId, answer.itemId);
+    if (answer.itemId !== undefined) await store.linkMessage(pool, replyId, answer.itemId);
   } catch (error) {
     console.error(`Could not reply to message ${message.id}:`, error);
   }
@@ -81,12 +138,10 @@ async function sendReply(chat: Chat, to: string, reply: Reply): Promise<string> 
   }
 }
 
-async function decide(context: Context, message: Incoming): Promise<Answer> {
+async function decide(context: Context, message: Exclude<Incoming, IncomingFile>): Promise<Answer> {
   switch (message.type) {
     case 'text':
       return handleText(context, message.text.trim(), message.replyTo);
-    case 'file':
-      return saveFile(context, message);
     case 'choice':
       return handleChoice(context, message.choiceId);
     case 'unsupported':
@@ -110,9 +165,15 @@ async function handleText(context: Context, text: string, replyTo?: string): Pro
 
   const repliedTo = replyTo ? await store.getItemByMessage(db, member.spaceId, replyTo) : undefined;
 
+  const askedAbout =
+    replyTo && !repliedTo ? await store.getItemAskedAbout(db, member.spaceId, replyTo) : undefined;
+  const repliedToAll = repliedTo ? [repliedTo] : await listWaitingWith(context, askedAbout);
+
   const target = replyTo ? text.match(/^move\s+to\s+(.+)/i)?.[1] : undefined;
   if (target) {
-    return repliedTo ? fileUnder(context, repliedTo, target) : { reply: say(WHICH_ITEM) };
+    return repliedToAll.length > 0
+      ? fileUnder(context, repliedToAll, target)
+      : { reply: say(WHICH_ITEM) };
   }
   if (/^delete$/i.test(text)) {
     return repliedTo ? remove(context, repliedTo) : { reply: say(WHICH_ITEM) };
@@ -122,13 +183,13 @@ async function handleText(context: Context, text: string, replyTo?: string): Pro
   }
 
   // A reply to "Where should this go?" is the category's name.
-  if (repliedTo && repliedTo.categoryId === null && !text.includes('\n')) {
-    return fileUnder(context, repliedTo, text);
+  if (repliedToAll[0]?.categoryId === null && !text.includes('\n')) {
+    return fileUnder(context, repliedToAll, text);
   }
   // So is typing an existing category's name right after being asked.
   if (!replyTo && findCategoryByName(await store.listCategories(db, member.spaceId), text)) {
     const waiting = await store.getNewestUnsorted(db, member.spaceId);
-    if (waiting) return fileUnder(context, waiting, text);
+    if (waiting) return fileUnder(context, await listWaitingWith(context, waiting), text);
   }
 
   return saveNote(context, text);
@@ -138,7 +199,18 @@ async function handleChoice(context: Context, choiceId: string): Promise<Answer>
   const [action, itemId, ...rest] = choiceId.split(':');
   const item = await store.getItem(context.db, context.member.spaceId, Number(itemId));
   if (!item) return { reply: say("I can't find that any more.") };
-  return action === 'open' ? open(context, item) : fileUnder(context, item, rest.join(':'));
+  if (action === 'open') return open(context, item);
+
+  const waiting = action === 'batch' ? await listWaitingWith(context, item) : [];
+  return fileUnder(context, waiting.length > 0 ? waiting : [item], rest.join(':'));
+}
+
+/** An unsorted item, with the unsorted files that arrived in the same batch. */
+async function listWaitingWith({ db, member }: Context, item: Item | undefined): Promise<Item[]> {
+  if (!item) return [];
+  if (item.kind === 'note') return [item];
+  const batch = await store.listBatch(db, member.spaceId, item.id, BATCH_GAP_SECONDS);
+  return batch.filter((other) => other.categoryId === null);
 }
 
 // --- Saving ---
@@ -166,53 +238,122 @@ function describeForVoting(text: string): string {
   return hasPhoneNumber ? `${text} phone number` : text;
 }
 
-async function saveFile(
-  { db, member, services }: Context,
-  message: Extract<Incoming, { type: 'file' }>,
-): Promise<Answer> {
-  const bytes = await services.chat.download(message.mediaId);
-  const sha256 = createHash('sha256').update(bytes).digest('hex');
-  const categories = await store.listCategories(db, member.spaceId);
+type SavedFile = { itemId: number; isNew: boolean; sorted: Sorted };
 
-  const existing = await store.getItemByFile(db, member.spaceId, sha256);
-  if (existing) {
-    const reply = existing.categoryName
-      ? say(`You already have this in ${existing.categoryName}.`)
-      : askWhere(existing.id, existing.title, { sure: false, guesses: categories });
-    return { itemId: existing.id, reply };
+/**
+ * Downloads and uploads are slow, so many files can do them side by side. Only
+ * the database step at the end takes turns. The item is recorded after its upload,
+ * so everything Sorta knows about is really in Drive.
+ */
+async function saveFile(services: Services, message: IncomingFile): Promise<SavedFile | undefined> {
+  const { pool, chat, files } = services;
+  const member = await store.findMember(pool, message.from);
+  if (!member) {
+    warnAboutStranger(message);
+    return undefined;
   }
-
+  const bytes = await chat.download(message.mediaId);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
   const text = await extractText(bytes, message.mimeType);
   const described = [message.caption, message.name].filter(Boolean).join(' ');
-  const votes = await store.countWordVotes(db, member.spaceId, described);
+  const categories = await store.listCategories(pool, member.spaceId);
+  const votes = await store.countWordVotes(pool, member.spaceId, described);
   const sorted = sortFile({ ...message, text }, categories, votes);
   const name = message.name ?? nameForPhoto(message.caption, message.mimeType);
 
-  const fileId = await store.saveFileRecord(db, {
-    sha256,
-    name,
-    mimeType: message.mimeType,
-    sizeBytes: bytes.length,
-  });
-  const itemId = await store.createItem(db, member, {
-    kind: message.kind,
-    title: name,
-    caption: message.caption,
-    text,
-    fileId,
-    categoryId: sorted.sure ? sorted.category.id : null,
-  });
-  // Upload last: if anything above fails, no stray file is left in Drive.
-  const folder = sorted.sure ? sorted.category.name : UNSORTED_FOLDER;
-  const driveFileId = await services.files.save(folder, {
-    name,
-    mimeType: message.mimeType,
-    bytes,
-  });
-  await store.setDriveFile(db, itemId, driveFileId);
+  let driveFileId: string | undefined;
+  if (!(await store.getItemByFile(pool, member.spaceId, sha256))) {
+    const folder = sorted.sure ? sorted.category.name : UNSORTED_FOLDER;
+    const folderId =
+      (await files.findFolder(folder)) ??
+      (await inTurn(services, message, () => files.makeFolder(folder)));
+    if (!folderId) throw new Error(`Could not make a folder for ${folder}`);
+    driveFileId = await files.save(folderId, { name, mimeType: message.mimeType, bytes });
+  }
 
-  if (!sorted.sure) return { itemId, reply: askWhere(itemId, name, sorted) };
-  return { itemId, reply: say(`Saved ${name} to ${sorted.category.name}.`) };
+  let saved: SavedFile | undefined;
+  try {
+    saved = await inTurn(services, message, async ({ db }) => {
+      if (!(await store.acceptMessage(db, message.id))) return undefined;
+
+      const existing = await store.getItemByFile(db, member.spaceId, sha256);
+      if (existing) {
+        await store.markSentAgain(db, existing.id);
+        await store.linkMessage(db, message.id, existing.id);
+        return { itemId: existing.id, isNew: false, sorted };
+      }
+      if (!driveFileId) throw new Error('The saved copy was deleted while this one arrived');
+
+      const fileId = await store.saveFileRecord(db, {
+        sha256,
+        name,
+        mimeType: message.mimeType,
+        sizeBytes: bytes.length,
+      });
+      const itemId = await store.createItem(db, member, {
+        kind: message.kind,
+        title: name,
+        caption: message.caption,
+        text,
+        fileId,
+        driveFileId,
+        categoryId: sorted.sure ? sorted.category.id : null,
+      });
+      await store.linkMessage(db, message.id, itemId);
+      return { itemId, isNew: true, sorted };
+    });
+  } finally {
+    // The same file arrived twice at once, or the database failed: don't leave a stray copy.
+    if (driveFileId && !saved?.isNew) await files.remove(driveFileId);
+  }
+  return saved;
+}
+
+/** Answers for a whole batch. Only the last file to arrive speaks up. */
+async function reportBatch(
+  { db, member }: Context,
+  { itemId, isNew, sorted }: SavedFile,
+): Promise<Answer | undefined> {
+  const batch = await store.listBatch(db, member.spaceId, itemId, PAUSE_SECONDS);
+  const last = batch.at(-1);
+  if (last?.id !== itemId) return undefined;
+
+  const unsorted = batch.filter((item) => item.categoryId === null);
+  if (unsorted.length === 0) {
+    if (batch.length > 1) return { reply: say(`${countByCategory(batch)}.`) };
+    const reply = isNew
+      ? say(`Saved ${last.title} to ${last.categoryName}.`)
+      : say(`You already have this in ${last.categoryName}.`);
+    return { itemId, reply };
+  }
+
+  // Files from a moment ago may still be waiting too, so ask about them all at once.
+  const waiting = (await store.listBatch(db, member.spaceId, itemId, BATCH_GAP_SECONDS)).filter(
+    (item) => item.categoryId === null,
+  );
+  const guesses = sorted.sure
+    ? { guesses: await store.listCategories(db, member.spaceId) }
+    : sorted;
+  const [only] = waiting;
+  const question =
+    waiting.length === 1 && only
+      ? askWhere(only.id, only.title, guesses)
+      : askWhereAll(waiting, guesses);
+  if (unsorted.length < batch.length) {
+    const done = countByCategory(batch.filter((item) => item.categoryId !== null));
+    question.text = `${done}.\n\n${question.text}`;
+  }
+  return { itemId: waiting.length === 1 && only ? only.id : null, reply: question };
+}
+
+/** "Sorted 9 files: GET209 (8), ENT211 (1)" */
+function countByCategory(items: Item[]): string {
+  const counts = new Map<string | null, number>();
+  for (const { categoryName } of items) {
+    counts.set(categoryName, (counts.get(categoryName) ?? 0) + 1);
+  }
+  const parts = [...counts].map(([name, count]) => `${name} (${count})`);
+  return `Sorted ${items.length} file${items.length === 1 ? '' : 's'}: ${parts.join(', ')}`;
 }
 
 /** WhatsApp photos arrive without a name, so make one from the caption and date. */
@@ -224,35 +365,58 @@ function nameForPhoto(caption: string | undefined, mimeType: string): string {
   return `${words} ${date} ${time}.${mimeType === 'image/png' ? 'png' : 'jpg'}`;
 }
 
-function askWhere(
-  itemId: number,
-  title: string,
-  { guesses, newCourse }: Extract<Sorted, { sure: false }>,
-): Reply {
-  const names = guesses.map((category) => category.name);
-  const choices = [
-    ...(newCourse ? [{ title: newCourse, description: 'New course' }] : []),
-    ...names.map((name) => ({ title: name })),
-  ].map((choice) => ({ ...choice, id: `file:${itemId}:${choice.title}` }));
+type Question = Extract<Reply, { type: 'choices' }>;
+type Guesses = Omit<Extract<Sorted, { sure: false }>, 'sure'>;
+
+function askWhere(itemId: number, title: string, guesses: Guesses): Question {
   return {
     type: 'choices',
     text: `Where should "${shorten(title, 80)}" go?\nPick one, or reply to this message with a new name.`,
-    choices: choices.slice(0, MAX_CHOICES),
+    choices: listChoices(`file:${itemId}`, guesses),
   };
+}
+
+function askWhereAll(items: Item[], guesses: Guesses): Question {
+  const what = items.every((item) => item.kind === 'photo') ? 'photos' : 'files';
+  // Photos have no real names, so listing them wouldn't help.
+  const names = items.filter((item) => item.kind !== 'photo').map((item) => item.title);
+  const listed = names.slice(0, 5).map((name) => `• ${shorten(name, 60)}`);
+  if (names.length > 5) listed.push(`• and ${names.length - 5} more`);
+  return {
+    type: 'choices',
+    text: [
+      `Where should these ${items.length} ${what} go?`,
+      ...listed,
+      'Pick one for all of them, or reply to this message with a new name.',
+      '',
+      'To file one somewhere else, reply to it with *move to GET207*.',
+    ].join('\n'),
+    choices: listChoices(`batch:${items.at(-1)?.id}`, guesses),
+  };
+}
+
+function listChoices(action: string, { guesses, newCourse }: Guesses): Choice[] {
+  return [
+    ...(newCourse ? [{ title: newCourse, description: 'New course' }] : []),
+    ...guesses.map(({ name }) => ({ title: name })),
+  ]
+    .map((choice) => ({ ...choice, id: `${action}:${choice.title}` }))
+    .slice(0, MAX_CHOICES);
 }
 
 // --- Moving ---
 
-/** Puts an item in a category, creating the category if it is new. */
+/** Puts items in a category, creating the category if it is new. */
 async function fileUnder(
   { db, member, services }: Context,
-  item: Item,
+  items: Item[],
   typedName: string,
 ): Promise<Answer> {
+  const only = items.length === 1 ? items[0] : undefined;
   const wanted = readCategoryName(typedName);
   if (!wanted.name || wanted.name.length > MAX_NAME_LENGTH) {
     const reply = say(`Category names can have up to ${MAX_NAME_LENGTH} characters. Try another?`);
-    return { itemId: item.id, reply };
+    return { itemId: only?.id ?? null, reply };
   }
 
   const categories = await store.listCategories(db, member.spaceId);
@@ -260,15 +424,28 @@ async function fileUnder(
   const category: Category =
     known ?? (await store.createCategory(db, member.spaceId, wanted.name, wanted.kind));
 
-  if (item.categoryId === category.id) {
-    return { itemId: item.id, reply: say(`That's already in ${category.name}.`) };
+  if (only?.categoryId === category.id) {
+    return { itemId: only.id, reply: say(`That's already in ${category.name}.`) };
   }
-  await store.setCategory(db, item.id, category.id);
-  if (item.driveFileId) await services.files.move(item.driveFileId, category.name);
+  await store.setCategory(
+    db,
+    items.map((item) => item.id),
+    category.id,
+  );
+  // If a move fails, the database change is undone. Trying again skips files already moved.
+  const driveFileIds = items.flatMap((item) => item.driveFileId ?? []);
+  if (driveFileIds.length > 0) {
+    const folderId = await services.files.makeFolder(category.name);
+    for (let i = 0; i < driveFileIds.length; i += MOVES_AT_ONCE) {
+      const group = driveFileIds.slice(i, i + MOVES_AT_ONCE);
+      await Promise.all(group.map((id) => services.files.move(id, folderId)));
+    }
+  }
 
-  const verb = item.categoryId === null ? 'Saved' : 'Moved';
   const isNew = known ? '' : ', a new category';
-  return { itemId: item.id, reply: say(`${verb} to ${category.name}${isNew}.`) };
+  if (!only) return { reply: say(`Saved all ${items.length} to ${category.name}${isNew}.`) };
+  const verb = only.categoryId === null ? 'Saved' : 'Moved';
+  return { itemId: only.id, reply: say(`${verb} to ${category.name}${isNew}.`) };
 }
 
 // --- Deleting ---

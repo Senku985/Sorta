@@ -1,9 +1,11 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { FileStore } from './messages.ts';
 
 const FILES = 'https://www.googleapis.com/drive/v3/files';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
 const FOLDER_TYPE = 'application/vnd.google-apps.folder';
 const ROOT_FOLDER = 'Sorta';
+const MAX_ATTEMPTS = 4;
 
 export type GoogleLogin = { clientId: string; clientSecret: string; refreshToken: string };
 
@@ -47,9 +49,15 @@ export function googleDrive(login: GoogleLogin): FileStore {
   async function call(url: string, options: RequestInit = {}): Promise<Response> {
     const headers = new Headers(options.headers);
     headers.set('authorization', `Bearer ${await accessToken()}`);
-    const response = await fetch(url, { ...options, headers });
-    if (!response.ok) throw new DriveError(response.status, await response.text());
-    return response;
+    // Google limits how fast an app may write, so slow down and retry when it says so.
+    for (let attempt = 1; ; attempt += 1) {
+      const response = await fetch(url, { ...options, headers });
+      if (response.ok) return response;
+      const details = await response.text();
+      const isTooFast = response.status === 429 || /rateLimitExceeded/i.test(details);
+      if (!isTooFast || attempt === MAX_ATTEMPTS) throw new DriveError(response.status, details);
+      await sleep(500 * 2 ** attempt);
+    }
   }
 
   const json = (method: string, body: object): RequestInit => ({
@@ -58,12 +66,17 @@ export function googleDrive(login: GoogleLogin): FileStore {
     body: JSON.stringify(body),
   });
 
-  async function findOrCreateFolder(name: string, parentId: string): Promise<string> {
+  async function findFolder(name: string, parentId: string): Promise<string | undefined> {
     const quoted = name.replace(/[\\']/g, '\\$&');
     const q = `name = '${quoted}' and '${parentId}' in parents and mimeType = '${FOLDER_TYPE}' and trashed = false`;
     const search = await call(`${FILES}?${new URLSearchParams({ q, fields: 'files(id)' })}`);
     const [found] = ((await search.json()) as { files: { id: string }[] }).files;
-    if (found) return found.id;
+    return found?.id;
+  }
+
+  async function findOrCreateFolder(name: string, parentId: string): Promise<string> {
+    const found = await findFolder(name, parentId);
+    if (found) return found;
 
     const created = await call(
       FILES,
@@ -72,17 +85,21 @@ export function googleDrive(login: GoogleLogin): FileStore {
     return ((await created.json()) as { id: string }).id;
   }
 
-  async function categoryFolder(name: string): Promise<string> {
-    return findOrCreateFolder(name, await findOrCreateFolder(ROOT_FOLDER, 'root'));
-  }
-
   return {
-    async save(folder, file) {
-      const parents = [await categoryFolder(folder)];
+    async findFolder(name) {
+      const root = await findFolder(ROOT_FOLDER, 'root');
+      return root && findFolder(name, root);
+    },
+
+    async makeFolder(name) {
+      return findOrCreateFolder(name, await findOrCreateFolder(ROOT_FOLDER, 'root'));
+    },
+
+    async save(folderId, file) {
       // Two steps, as Drive requires for files over 5 MB: describe it, then send it.
       const session = await call(
         `${UPLOAD}?uploadType=resumable`,
-        json('POST', { name: file.name, mimeType: file.mimeType, parents }),
+        json('POST', { name: file.name, mimeType: file.mimeType, parents: [folderId] }),
       );
       const uploadUrl = session.headers.get('location');
       if (!uploadUrl) throw new Error('Drive did not say where to upload the file');
@@ -90,11 +107,12 @@ export function googleDrive(login: GoogleLogin): FileStore {
       return ((await uploaded.json()) as { id: string }).id;
     },
 
-    async move(fileId, folder) {
+    async move(fileId, folderId) {
       const file = await call(`${FILES}/${fileId}?fields=parents`);
       const { parents = [] } = (await file.json()) as { parents?: string[] };
+      if (parents.includes(folderId)) return;
       const change = new URLSearchParams({
-        addParents: await categoryFolder(folder),
+        addParents: folderId,
         removeParents: parents.join(','),
       });
       await call(`${FILES}/${fileId}?${change}`, json('PATCH', {}));
