@@ -43,17 +43,27 @@ const MAX_NAME_LENGTH = 24; // WhatsApp's limit for one list row
 const MAX_TITLE_LENGTH = 100;
 const MAX_NOTE_LENGTH = 4000; // WhatsApp allows 4096 characters in a reply
 
-const HELP = `Send me a note, photo or file and I'll sort it.
+const HELP = `*How Sorta works*
+Send me a note, photo or file. I'll save it in the right category, or ask you which one. Send many files at once and I'll ask only once.
 
-• *find* laplace slides: search what you saved
-• *list*: see your categories and how much is in each
-• Reply *move to GET207* to something to refile it
-• Use *GET207 / Notes* for a folder inside a folder
-• *move Maths to Sister / Maths*: move everything in a category
-• *rename Maths to Algebra*: rename a category or file
-• Send many files at once and I'll ask about them once
-• Reply *delete* to something to remove it
-• Start a note with *Groceries:* to choose where it goes`;
+*Find things*
+• *list*: see all your categories
+• *find beach*: search for "beach"
+• *find Recipes*: see what's in a category
+
+*Change one note, photo or file*
+Reply to it with:
+• *move to Recipes*: change its category
+• *rename to Beach day*: change its name
+• *delete*: remove it
+
+*Change a whole category*
+• *rename category Food to Recipes*
+• *move category Food to Recipes*: put everything in Food into Recipes
+
+*Good to know*
+• *Home / Repairs* means a category called Repairs inside Home.
+• Start a note with *Groceries:* to choose its category yourself.`;
 
 const WHICH_ITEM =
   'I can\'t tell which item you mean. Use "find", open the item, then reply to it.';
@@ -175,7 +185,7 @@ async function handleText(context: Context, text: string, replyTo?: string): Pro
     replyTo && !repliedTo ? await store.getItemAskedAbout(db, member.spaceId, replyTo) : undefined;
   const repliedToAll = repliedTo ? [repliedTo] : await listWaitingWith(context, askedAbout);
 
-  const target = replyTo ? text.match(/^move\s+to\s+(.+)/i)?.[1] : undefined;
+  const target = replyTo ? text.match(/^move\s+to\s+(?:category\s+)?(.+)/i)?.[1] : undefined;
   if (target) {
     return repliedToAll.length > 0
       ? fileUnder(context, repliedToAll, target)
@@ -188,11 +198,13 @@ async function handleText(context: Context, text: string, replyTo?: string): Pro
     return { reply: say("Sharing with a class isn't ready yet. This stays just yours.") };
   }
 
-  const [, from = '', to = ''] = (!replyTo && text.match(/^move\s+(.+?)\s+to\s+(.+)$/i)) || [];
   const categories = await store.listCategories(db, member.spaceId);
+  const [, isExplicit, from = '', to = ''] =
+    text.match(/^move\s+(category\s+|folder\s+)?(.+?)\s+to\s+(.+)$/i) ?? [];
   const source = findCategoryByName(categories, from);
+  if (isExplicit && !source) return { reply: say(noCategoryCalled(from)) };
   // "Move groceries to Sunday" is a note, so the target must exist or look like a folder.
-  if (source && (to.includes('/') || findCategoryByName(categories, to))) {
+  if (source && (isExplicit || to.includes('/') || findCategoryByName(categories, to))) {
     return moveCategory(context, source, to);
   }
 
@@ -200,8 +212,9 @@ async function handleText(context: Context, text: string, replyTo?: string): Pro
   if (newTitle) {
     return repliedTo ? renameItem(context, repliedTo, newTitle) : { reply: say(WHICH_ITEM) };
   }
-  const [, oldName, newName] = text.match(/^rename\s+(.+?)\s+to\s+(.+)$/i) ?? [];
-  if (oldName && newName) return renameByName(context, oldName, newName);
+  const [, kind, oldName, newName] =
+    text.match(/^rename\s+(?:(category|folder|file|photo)\s+)?(.+?)\s+to\s+(.+)$/i) ?? [];
+  if (oldName && newName) return renameByName(context, kind?.toLowerCase(), oldName, newName);
 
   // A reply to "Where should this go?" is the category's name.
   if (repliedToAll[0]?.categoryId === null && !text.includes('\n')) {
@@ -213,17 +226,50 @@ async function handleText(context: Context, text: string, replyTo?: string): Pro
     if (waiting) return fileUnder(context, await listWaitingWith(context, waiting), text);
   }
 
+  // A short reply to a sorted file could be its new name, a category or a note. Don't guess.
+  if (repliedTo && repliedTo.kind !== 'note' && isShort(text)) {
+    if (findCategoryByName(categories, text)) return fileUnder(context, [repliedTo], text);
+    return { itemId: repliedTo.id, reply: askWhatNameIsFor(repliedTo, text) };
+  }
+
   return saveNote(context, text);
+}
+
+const isShort = (text: string) => text.length <= MAX_TITLE_LENGTH && !text.includes('\n');
+
+function askWhatNameIsFor(item: Item, name: string): Question {
+  const what = item.kind === 'photo' ? 'photo' : 'file';
+  const inQuotes = `"${shorten(name, 40)}"`;
+  return {
+    type: 'choices',
+    text: `What is "${name}"?`,
+    choices: [
+      {
+        id: `rename:${item.id}:${name}`,
+        title: `A name for this ${what}`,
+        description: `Rename the ${what} to ${inQuotes}`,
+      },
+      {
+        id: `file:${item.id}:${name}`,
+        title: 'A category',
+        description: `Move the ${what} to a new category, ${inQuotes}`,
+      },
+      { id: `note:${item.id}:${name}`, title: 'A new note', description: 'Save it as a note' },
+    ],
+  };
 }
 
 async function handleChoice(context: Context, choiceId: string): Promise<Answer> {
   const [action, itemId, ...rest] = choiceId.split(':');
   const item = await store.getItem(context.db, context.member.spaceId, Number(itemId));
   if (!item) return { reply: say("I can't find that any more.") };
+  const text = rest.join(':');
   if (action === 'open') return open(context, item);
+  if (action === 'rename') return renameItem(context, item, text);
+  if (action === 'note') return saveNote(context, text);
 
   const waiting = action === 'batch' ? await listWaitingWith(context, item) : [];
-  return fileUnder(context, waiting.length > 0 ? waiting : [item], rest.join(':'));
+  return fileUnder(context, waiting.length > 0 ? waiting : [item], text);
 }
 
 /** An unsorted item, with the unsorted files that arrived in the same batch. */
@@ -392,7 +438,7 @@ type Guesses = Omit<Extract<Sorted, { sure: false }>, 'sure'>;
 function askWhere(itemId: number, title: string, guesses: Guesses): Question {
   return {
     type: 'choices',
-    text: `Where should "${shorten(title, 80)}" go?\nPick one, or reply to this message with a new name.`,
+    text: `Where should "${shorten(title, 80)}" go?\nPick a category, or reply to this message with a new category name.`,
     choices: listChoices(`file:${itemId}`, guesses),
   };
 }
@@ -408,9 +454,9 @@ function askWhereAll(items: Item[], guesses: Guesses): Question {
     text: [
       `Where should these ${items.length} ${what} go?`,
       ...listed,
-      'Pick one for all of them, or reply to this message with a new name.',
+      'Pick a category for all of them, or reply to this message with a new category name.',
       '',
-      'To file one somewhere else, reply to it with *move to GET207*.',
+      'To put one somewhere else, reply to it with *move to* and the category.',
     ].join('\n'),
     choices: listChoices(`batch:${items.at(-1)?.id}`, guesses),
   };
@@ -425,7 +471,7 @@ function listChoices(action: string, { guesses, newCourse }: Guesses): Choice[] 
     .map((choice) => {
       const id = `${action}:${choice.title}`;
       if (choice.title.length <= MAX_NAME_LENGTH) return { ...choice, id };
-      // Too long for one row, so "Sister / Maths assignment" goes on two lines.
+      // Too long for one row, so "Home / Repairs and quotes" goes on two lines.
       const [parent, inner = ''] = splitCategoryName(choice.title);
       return { id, title: inner, description: `in ${parent}` };
     });
@@ -473,14 +519,14 @@ async function fileUnder(
 
 function findNameProblem(typedName: string): string | undefined {
   const parts = splitCategoryName(readCategoryName(typedName));
-  if (parts.length > 2) return 'I can only go one folder deep, like *Sister / Maths*. Try another?';
+  if (parts.length > 2) return 'I can only go one folder deep, like *Home / Repairs*. Try another?';
   if (parts.some((part) => !part || part.length > MAX_NAME_LENGTH)) {
     return `Category names can have up to ${MAX_NAME_LENGTH} characters. Try another?`;
   }
   return undefined;
 }
 
-/** For "Sister / Maths", also creates Sister if it is new. */
+/** For "Home / Repairs", also creates Home if it is new. */
 async function createCategory(
   db: Db,
   member: Member,
@@ -518,16 +564,29 @@ async function moveCategory(context: Context, source: Category, to: string): Pro
 
 // --- Renaming ---
 
-async function renameByName(context: Context, from: string, to: string): Promise<Answer> {
+const noCategoryCalled = (name: string) =>
+  `I don't have a category called "${shorten(name, 80)}". Send *list* to see them.`;
+
+/** `kind` is what they said it was, as in "rename file scan to Week 3", if they did. */
+async function renameByName(
+  context: Context,
+  kind: string | undefined,
+  from: string,
+  to: string,
+): Promise<Answer> {
   const { db, member } = context;
   const categories = await store.listCategories(db, member.spaceId);
-  const category = findCategoryByName(categories, from);
+  const isFile = kind === 'file' || kind === 'photo';
+  const category = isFile ? undefined : findCategoryByName(categories, from);
   if (category) return renameCategory(context, categories, category, to);
+  if (kind && !isFile) return { reply: say(noCategoryCalled(from)) };
 
   const files = await store.listFilesNamed(db, member.spaceId, from);
   const [file] = files;
   const name = shorten(from, 80);
-  if (!file) return { reply: say(`I don't have a category or file called "${name}".`) };
+  if (!file) {
+    return { reply: say(`I don't have a ${isFile ? '' : 'category or '}file called "${name}".`) };
+  }
   if (files.length === 1) return renameItem(context, file, to);
   return {
     reply: say(
@@ -548,7 +607,12 @@ async function renameItem({ db, services }: Context, item: Item, typed: string):
 
   await store.setTitle(db, item.id, title);
   if (item.driveFileId) await services.files.rename(item.driveFileId, title);
-  return { itemId: item.id, reply: say(`Renamed ${item.title} to ${title}.`) };
+  return {
+    itemId: item.id,
+    reply: say(
+      `Renamed the ${item.kind === 'document' ? 'file' : item.kind} ${item.title} to ${title}.`,
+    ),
+  };
 }
 
 /** Renames a category and its Drive folder. An inner one stays inside its parent. */
@@ -560,7 +624,7 @@ async function renameCategory(
 ): Promise<Answer> {
   const path = splitCategoryName(category.name);
   const parent = path.length > 1 ? path[0] : undefined;
-  // "rename Sister / Maths to Algebra" and "... to Sister / Algebra" mean the same.
+  // "rename Home / Repairs to Painting" and "... to Home / Painting" mean the same.
   const newName = readCategoryName(parent && !to.includes('/') ? `${parent}/${to}` : to);
   const problem = findNameProblem(newName);
   if (problem) return { reply: say(problem) };
@@ -568,13 +632,15 @@ async function renameCategory(
   const newPath = splitCategoryName(newName);
   const newParent = newPath.length > 1 ? newPath[0] : undefined;
   if (newParent?.toLowerCase() !== parent?.toLowerCase()) {
-    return { reply: say(`To put it somewhere else, send *move ${category.name} to ${newName}*.`) };
+    return {
+      reply: say(`To put it somewhere else, send *move category ${category.name} to ${newName}*.`),
+    };
   }
   const taken = findCategoryByName(categories, newName);
   if (taken && taken.id !== category.id) {
     return {
       reply: say(
-        `You already have ${taken.name}. To combine them, send *move ${category.name} to ${taken.name}*.`,
+        `You already have ${taken.name}. To combine them, send *move category ${category.name} to ${taken.name}*.`,
       ),
     };
   }
@@ -584,7 +650,7 @@ async function renameCategory(
   // The folder only exists once a file has gone in it.
   const folderId = await services.files.findFolder(path);
   if (folderId) await services.files.rename(folderId, name);
-  return { reply: say(`Renamed ${category.name} to ${newName}.`) };
+  return { reply: say(`Renamed the category ${category.name} to ${newName}.`) };
 }
 
 // --- Deleting ---
@@ -602,21 +668,28 @@ async function remove({ db, services }: Context, item: Item): Promise<Answer> {
 
 // --- Finding ---
 
+/** "64 files, 2 notes". Notes are counted apart because they aren't in Drive. */
+function describeCount(files: number, notes: number): string {
+  const count = (n: number, what: string) => (n > 0 ? [`${n} ${what}${n === 1 ? '' : 's'}`] : []);
+  return [...count(files, 'file'), ...count(notes, 'note')].join(', ');
+}
+
 async function list({ db, member }: Context): Promise<Answer> {
   const counts = await store.countItems(db, member.spaceId);
   if (counts.length === 0) return { reply: say("You haven't saved anything yet.") };
 
   // An inner category is listed under its parent, and counts towards it.
-  const totals = new Map<string, { total: number; inner: string[] }>();
-  for (const { name, count } of counts) {
+  const totals = new Map<string, { files: number; notes: number; inner: string[] }>();
+  for (const { name, files, notes } of counts) {
     const [main = '', inner] = splitCategoryName(name ?? 'Not sorted yet');
-    const group = totals.get(main) ?? { total: 0, inner: [] };
-    group.total += count;
-    if (inner) group.inner.push(`   – ${inner}: ${count}`);
+    const group = totals.get(main) ?? { files: 0, notes: 0, inner: [] };
+    group.files += files;
+    group.notes += notes;
+    if (inner) group.inner.push(`   – ${inner}: ${describeCount(files, notes)}`);
     totals.set(main, group);
   }
-  const lines = [...totals].flatMap(([main, { total, inner }]) => [
-    `• ${main}: ${total}`,
+  const lines = [...totals].flatMap(([main, { files, notes, inner }]) => [
+    `• *${main}*: ${describeCount(files, notes)}`,
     ...inner,
   ]);
   const example = counts[0]?.name ?? 'laplace';
@@ -637,7 +710,7 @@ async function find(context: Context, query: string): Promise<Answer> {
     const typed = words.slice(0, nameLength).join(' ');
     inCategory =
       findCategoryByName(categories, typed) ??
-      // "find Maths" is enough when only one parent has a Maths.
+      // "find Repairs" is enough when only one parent has a Repairs.
       findOnly(
         categories,
         (c) => splitCategoryName(c.name)[1]?.toLowerCase() === typed.toLowerCase(),

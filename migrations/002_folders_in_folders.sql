@@ -1,4 +1,4 @@
--- A category can sit inside another one, like "Sister / Maths". The app keeps
+-- A category can sit inside another one, like "Home / Repairs". The app keeps
 -- this to one level, so nobody has to think hard about where something goes.
 
 alter table categories

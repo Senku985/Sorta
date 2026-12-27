@@ -17,7 +17,7 @@ export type Item = {
   mimeType: string | null;
 };
 
-/** An inner category is named with its parent: "Sister / Maths". */
+/** An inner category is named with its parent: "Home / Repairs". */
 const fullName = `coalesce(p.name || ' / ', '') || c.name`;
 
 const selectItem = `
@@ -229,13 +229,14 @@ export async function deleteItem(db: Db, itemId: number): Promise<void> {
   );
 }
 
-/** How many items each category holds, fullest first. A null name means unsorted. */
-export async function countItems(
-  db: Db,
-  spaceId: number,
-): Promise<{ name: string | null; count: number }[]> {
-  const { rows } = await db.query<{ name: string | null; count: number }>(
-    `select ${fullName} as name, count(*) from items i
+type Count = { name: string | null; files: number; notes: number };
+
+/** How much each category holds, fullest first. A null name means unsorted. */
+export async function countItems(db: Db, spaceId: number): Promise<Count[]> {
+  const { rows } = await db.query<Count>(
+    `select ${fullName} as name, count(i.file_id) as files,
+            count(*) - count(i.file_id) as notes
+     from items i
      left join categories c on c.id = i.category_id
      left join categories p on p.id = c.parent_id
      where i.space_id = $1

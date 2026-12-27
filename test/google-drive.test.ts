@@ -57,16 +57,16 @@ test('makes each folder once and logs in once', async () => {
 test('makes a folder inside a folder', async () => {
   const google = fakeGoogle();
   const drive = googleDrive(login);
-  const maths = await drive.makeFolder(['Sister', 'Maths']);
-  await drive.makeFolder(['Sister']);
+  const repairs = await drive.makeFolder(['Home', 'Repairs']);
+  await drive.makeFolder(['Home']);
   expect(google.folders.map((f) => [f.name, f.parent])).toEqual([
     ['Sorta', 'root'],
-    ['Sister', 'folder-1'],
-    ['Maths', 'folder-2'],
+    ['Home', 'folder-1'],
+    ['Repairs', 'folder-2'],
   ]);
-  expect(await drive.findFolder(['Sister', 'Maths'])).toBe(maths);
-  await drive.rename(maths, 'Algebra');
-  expect(google.requests.at(-1)).toBe(`PATCH /drive/v3/files/${maths}`);
+  expect(await drive.findFolder(['Home', 'Repairs'])).toBe(repairs);
+  await drive.rename(repairs, 'Painting');
+  expect(google.requests.at(-1)).toBe(`PATCH /drive/v3/files/${repairs}`);
 });
 
 test('moves a file, unless it is already there', async () => {

@@ -118,33 +118,35 @@ test('lists categories with how much is in each', async () => {
   await bot.text('something mysterious');
   await bot.text('list');
   expect(bot.lastText()).toBe(
-    'You have saved:\n• Groceries: 2\n• Workouts: 1\n• Not sorted yet: 1\n\nSend *find Groceries* to look inside.',
+    'You have saved:\n• *Groceries*: 2 notes\n• *Workouts*: 1 note\n• *Not sorted yet*: 1 note\n\nSend *find Groceries* to look inside.',
   );
 });
 
 test('files a batch in a folder inside a folder', async () => {
   const makeFolder = vi.spyOn(bot.services.files, 'makeFolder');
   await bot.files({ contents: 'page 1' }, { contents: 'page 2' });
-  await bot.text('sister/maths assignment', bot.last().id);
-  expect(bot.lastText()).toBe('Saved all 2 to Sister / Maths assignment, a new category.');
-  expect(makeFolder).toHaveBeenLastCalledWith(['Sister', 'Maths assignment']);
+  await bot.text('home/repairs and quotes', bot.last().id);
+  expect(bot.lastText()).toBe('Saved all 2 to Home / Repairs and quotes, a new category.');
+  expect(makeFolder).toHaveBeenLastCalledWith(['Home', 'Repairs and quotes']);
 
-  await bot.text('Sister: call her on Sunday');
-  expect(bot.lastText()).toBe('Saved to Sister.');
+  await bot.text('Home: buy light bulbs');
+  expect(bot.lastText()).toBe('Saved to Home.');
   await bot.text('list');
-  expect(bot.lastText()).toContain('• Sister: 3\n   – Maths assignment: 2\n\n');
+  expect(bot.lastText()).toContain(
+    '• *Home*: 2 files, 1 note\n   – Repairs and quotes: 2 files\n\n',
+  );
 
-  await bot.text('find sister');
+  await bot.text('find home');
   expect(bot.last().reply).toMatchObject({ choices: { length: 3 } });
-  for (const query of ['find Sister / Maths assignment', 'find maths assignment']) {
+  for (const query of ['find Home / Repairs and quotes', 'find repairs and quotes']) {
     await bot.text(query);
     expect(bot.last().reply).toMatchObject({ choices: { length: 2 } });
   }
 
   await bot.timePasses(600);
   await bot.file(undefined, 'page 3');
-  await bot.tap('Maths assignment');
-  expect(bot.lastText()).toBe('Saved to Sister / Maths assignment.');
+  await bot.tap('Repairs and quotes');
+  expect(bot.lastText()).toBe('Saved to Home / Repairs and quotes.');
 
   await bot.text('mysterious thing');
   await bot.text('a / b / c', bot.last().id);
@@ -161,40 +163,40 @@ test('courses can each have a folder with the same name', async () => {
 
 test('moves everything in a category, then drops the empty one', async () => {
   await bot.files({ contents: 'page 1' }, { contents: 'page 2' });
-  await bot.text('Sister assignment', bot.last().id);
-  await bot.text('move sister assignment to Sister / Maths');
-  expect(bot.lastText()).toBe('Moved all 2 to Sister / Maths, a new category.');
+  await bot.text('House stuff', bot.last().id);
+  await bot.text('move house stuff to Home / Repairs');
+  expect(bot.lastText()).toBe('Moved all 2 to Home / Repairs, a new category.');
   await bot.text('list');
-  expect(bot.lastText()).toContain('• Sister: 2\n   – Maths: 2\n\n');
+  expect(bot.lastText()).toContain('• *Home*: 2 files\n   – Repairs: 2 files\n\n');
 
   await bot.text('something unclear');
-  expect(JSON.stringify(bot.last().reply)).not.toContain('Sister assignment');
+  expect(JSON.stringify(bot.last().reply)).not.toContain('House stuff');
   await bot.text('move groceries to Sunday');
   expect(bot.lastText()).toContain('Where should "move groceries to Sunday" go?');
-  await bot.text('move sister / maths to a / b / c');
+  await bot.text('move home / repairs to a / b / c');
   expect(bot.lastText()).toContain('one folder deep');
 });
 
 test('renames a category and its folder', async () => {
   await bot.files({ contents: 'page 1' }, { contents: 'page 2' });
-  await bot.text('Sister / Maths', bot.last().id);
-  await bot.text('rename sister / maths to algebra');
-  expect(bot.lastText()).toBe('Renamed Sister / Maths to Sister / Algebra.');
-  await bot.text('rename Sister to Ada');
+  await bot.text('Home / Repairs', bot.last().id);
+  await bot.text('rename home / repairs to painting');
+  expect(bot.lastText()).toBe('Renamed the category Home / Repairs to Home / Painting.');
+  await bot.text('rename Home to Ada');
   await bot.text('list');
-  expect(bot.lastText()).toContain('• Ada: 2\n   – Algebra: 2\n\n');
+  expect(bot.lastText()).toContain('• *Ada*: 2 files\n   – Painting: 2 files\n\n');
 
   // The files are where the new names say, so later ones join them.
   await bot.timePasses(600);
-  await bot.files({ contents: 'page 3', caption: 'Ada / Algebra' });
-  expect(await bot.services.files.findFolder(['Ada', 'Algebra'])).toBeDefined();
+  await bot.files({ contents: 'page 3', caption: 'Ada / Painting' });
+  expect(await bot.services.files.findFolder(['Ada', 'Painting'])).toBeDefined();
   await bot.text('find Ada');
   expect(bot.last().reply).toMatchObject({ choices: { length: 3 } });
 
   await bot.text('rename Ada to Groceries');
   expect(bot.lastText()).toContain('You already have Groceries');
   await bot.text('rename Workouts to Ada / Workouts');
-  expect(bot.lastText()).toContain('send *move Workouts to Ada / Workouts*');
+  expect(bot.lastText()).toContain('send *move category Workouts to Ada / Workouts*');
   await bot.text('rename nothing to Something');
   expect(bot.lastText()).toContain('I don\'t have a category or file called "nothing"');
 });
@@ -203,7 +205,7 @@ test('renames a file, keeping its ending', async () => {
   const rename = vi.spyOn(bot.services.files, 'rename');
   const [photo] = await bot.files({ contents: 'board' });
   await bot.text('rename to Circuit / diagram', photo);
-  expect(bot.lastText()).toMatch(/^Renamed Photo .*\.jpg to Circuit diagram\.jpg\.$/);
+  expect(bot.lastText()).toMatch(/^Renamed the photo Photo .*\.jpg to Circuit diagram\.jpg\.$/);
   expect(rename).toHaveBeenLastCalledWith(expect.any(String), 'Circuit diagram.jpg');
 
   await bot.text('rename circuit diagram to Ohms law.jpg');
@@ -217,6 +219,41 @@ test('renames a file, keeping its ending', async () => {
   await bot.files({ name: 'scan.txt', contents: '1' }, { name: 'scan.txt', contents: '2' });
   await bot.text('rename scan.txt to Notes');
   expect(bot.lastText()).toContain('You have 2 files called "scan.txt"');
+});
+
+test('a name sent as a reply to a sorted file is not saved as a note by mistake', async () => {
+  const [photo] = await bot.files({ contents: 'page' }, { contents: 'other page' });
+  await bot.text('Recipes', bot.last().id);
+
+  await bot.text('Jollof: page 1', photo);
+  expect(bot.lastText()).toBe('What is "Jollof: page 1"?');
+  expect(await bot.countItems()).toBe(2);
+  await bot.tap('A name for this photo');
+  expect(bot.lastText()).toMatch(/to Jollof: page 1\.jpg\.$/);
+
+  await bot.text('Baking', photo);
+  await bot.tap('A category');
+  expect(bot.lastText()).toBe('Moved to Baking, a new category.');
+  await bot.text('recipes', photo);
+  expect(bot.lastText()).toBe('Moved to Recipes.');
+  expect(await bot.countItems()).toBe(2);
+
+  await bot.text('groceries: more rice', photo);
+  await bot.tap('A new note');
+  expect(bot.lastText()).toBe('Saved to Groceries.');
+});
+
+test('saying "category" or "file" settles which one is meant', async () => {
+  await bot.files({ name: 'Groceries.txt', contents: 'receipt' });
+  await bot.tap('Groceries');
+  await bot.text('rename file groceries to Receipt');
+  expect(bot.lastText()).toBe('Renamed the file Groceries.txt to Receipt.txt.');
+  await bot.text('move category groceries to Shopping');
+  expect(bot.lastText()).toBe('Moved to Shopping, a new category.');
+  await bot.text('rename category receipt to Bills');
+  expect(bot.lastText()).toContain('I don\'t have a category called "receipt"');
+  await bot.text('move category nothing to Shopping');
+  expect(bot.lastText()).toContain('I don\'t have a category called "nothing"');
 });
 
 test('keeps one copy of the same file', async () => {
@@ -245,7 +282,7 @@ test('asks once about a batch, and one tap files all of it', async () => {
   await bot.tap('Groceries');
   expect(bot.lastText()).toBe('Saved all 64 to Groceries.');
   await bot.text('list');
-  expect(bot.lastText()).toContain('• Groceries: 64\n\n');
+  expect(bot.lastText()).toContain('• *Groceries*: 64 files\n\n');
 });
 
 test('a batch can go to a new category, except the ones you move yourself', async () => {
@@ -259,7 +296,7 @@ test('a batch can go to a new category, except the ones you move yourself', asyn
   await bot.text('move to ENT211', question);
   expect(bot.lastText()).toBe('Saved all 4 to ENT211, a new category.');
   await bot.text('list');
-  expect(bot.lastText()).toContain('• ENT211: 4\n• GET207: 1\n\n');
+  expect(bot.lastText()).toContain('• *ENT211*: 4 files\n• *GET207*: 1 file\n\n');
 });
 
 test('typing a known category files the newest batch, but not older ones', async () => {
