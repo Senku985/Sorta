@@ -133,6 +133,51 @@ test('keeps the item if Drive cannot delete its file', async () => {
   expect(await bot.countItems()).toBe(1);
 });
 
+test('deletes a whole category, but only after a yes', async () => {
+  await bot.files({ contents: 'page 1' }, { contents: 'page 2' });
+  await bot.text('Home / Repairs', bot.last().id);
+  await bot.text('Home: call the landlord');
+  await bot.text('Groceries: rice');
+
+  await bot.text('delete category home');
+  expect(bot.lastText()).toContain('*Home*?\nIt has 2 files, 1 note.\n');
+  expect(bot.lastText()).toContain('inside it: Repairs.');
+  await bot.tap('No, keep it');
+  expect(await bot.countItems()).toBe(4);
+
+  await bot.text('delete home');
+  const question = bot.last().reply;
+  await bot.text('Home: pay the plumber');
+  if (question.type !== 'choices') throw new Error('Expected a question');
+  const choiceId = question.choices[0]?.id ?? '';
+  await bot.receive({ id: 'late', from: OWNER, type: 'choice', choiceId });
+  expect(bot.lastText()).toContain('It has 2 files, 2 notes.');
+
+  const folder = await bot.services.files.findFolder(['Home']);
+  expect(folder).toBeDefined();
+  await bot.tap('Yes, delete it');
+  expect(bot.lastText()).toContain('Deleted the category Home. You can still restore');
+  expect(await bot.services.files.findFolder(['Home'])).toBeUndefined();
+  await bot.text('list');
+  expect(bot.lastText()).toContain('You have saved:\n• *Groceries*: 1 note\n\n');
+
+  await bot.text('delete category home');
+  expect(bot.lastText()).toContain('I don\'t have a category called "home"');
+  await bot.text('delete old emails');
+  expect(bot.lastText()).toContain('Where should');
+});
+
+test('keeps the whole category if Drive cannot delete its folder', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  await bot.files({ contents: 'page 1' }, { contents: 'page 2' });
+  await bot.text('Home', bot.last().id);
+  await bot.text('delete category Home');
+  vi.spyOn(bot.services.files, 'remove').mockRejectedValueOnce(new Error('down'));
+  await bot.tap('Yes, delete it');
+  expect(bot.lastText()).toContain('Something went wrong');
+  expect(await bot.countItems()).toBe(2);
+});
+
 test('lists categories with how much is in each', async () => {
   await bot.text('list');
   expect(bot.lastText()).toBe("You haven't saved anything yet.");

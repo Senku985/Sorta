@@ -123,6 +123,12 @@ export async function deleteCategoryIfEmpty(db: Db, categoryId: number): Promise
   );
 }
 
+/** Deletes a category, the categories inside it, and every item in them. */
+export async function deleteCategory(db: Db, categoryId: number): Promise<void> {
+  for (const item of await listItemsUnder(db, categoryId)) await deleteItem(db, item.id);
+  await db.query('delete from categories where $1 in (id, parent_id)', [categoryId]);
+}
+
 /**
  * For each word in `text`, counts how often each category has used it before.
  * Postgres reduces words to their stem, so "eggs" and "egg" count as one word.
@@ -282,6 +288,14 @@ export async function getItemByFile(
 
 export async function listItemsIn(db: Db, categoryId: number): Promise<Item[]> {
   const { rows } = await db.query<Item>(`${selectItem} where i.category_id = $1`, [categoryId]);
+  return rows;
+}
+
+/** Everything in a category and in the categories inside it. */
+export async function listItemsUnder(db: Db, categoryId: number): Promise<Item[]> {
+  const { rows } = await db.query<Item>(`${selectItem} where $1 in (c.id, c.parent_id)`, [
+    categoryId,
+  ]);
   return rows;
 }
 

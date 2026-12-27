@@ -41,6 +41,7 @@ Sorta:  [Laplace_slides.pdf]
 | Send `find not sorted` | Lists what still needs a category |
 | Send `list` | Shows each category, and how many files and notes are in it |
 | Reply `delete` to an item | Deletes it. Files go to Drive's trash for 30 days |
+| Send `delete category Repairs` | Asks first, then deletes it with everything in it |
 | Send the same file again | Tells you where you already have it |
 | Send a password | Refuses to keep it |
 

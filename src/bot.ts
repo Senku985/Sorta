@@ -66,6 +66,7 @@ Reply to it with:
 *Change a whole category*
 • *rename category Food to Recipes*
 • *move category Food to Recipes*: put everything in Food into Recipes
+• *delete category Food*: remove it and everything in it. I'll check with you first
 
 *Good to know*
 • *Home / Repairs* means a category called Repairs inside Home.
@@ -205,6 +206,12 @@ async function handleText(context: Context, text: string, replyTo?: string): Pro
   }
 
   const categories = await store.listCategories(db, member.spaceId);
+  const [, saidCategory, unwanted = ''] =
+    text.match(/^delete\s+(category\s+|folder\s+)?(.+)$/i) ?? [];
+  const doomed = findCategoryByName(categories, unwanted);
+  if (doomed) return askToRemoveCategory(context, categories, doomed);
+  if (saidCategory) return { reply: say(noCategoryCalled(unwanted)) };
+
   const [, isExplicit, from = '', to = ''] =
     text.match(/^move\s+(category\s+|folder\s+)?(.+?)\s+to\s+(.+)$/i) ?? [];
   const source = findCategoryByName(categories, from);
@@ -266,8 +273,11 @@ function askWhatNameIsFor(item: Item, name: string): Question {
 }
 
 async function handleChoice(context: Context, choiceId: string): Promise<Answer> {
-  const [action, itemId, ...rest] = choiceId.split(':');
-  const item = await store.getItem(context.db, context.member.spaceId, Number(itemId));
+  const [action, id, ...rest] = choiceId.split(':');
+  if (action === 'remove-category' || action === 'keep-category') {
+    return answerRemoveCategory(context, action, Number(id), Number(rest[0]));
+  }
+  const item = await store.getItem(context.db, context.member.spaceId, Number(id));
   if (!item) return { reply: say("I can't find that any more.") };
   const text = rest.join(':');
   if (action === 'open') return open(context, item);
@@ -670,6 +680,70 @@ async function remove({ db, services }: Context, item: Item): Promise<Answer> {
   return {
     reply: say(`Deleted ${item.title}. You can still restore it from Drive's trash for 30 days.`),
   };
+}
+
+/** Deleting a category can take many items with it, so it always needs a yes. */
+async function askToRemoveCategory(
+  { db }: Context,
+  categories: Category[],
+  category: Category,
+): Promise<Answer> {
+  const items = await store.listItemsUnder(db, category.id);
+  const files = items.filter((item) => item.driveFileId).length;
+  const notes = items.length - files;
+  const inner = categories.filter((other) => other.parentId === category.id);
+
+  const lines = [`Delete the category *${category.name}*?`];
+  lines.push(items.length > 0 ? `It has ${describeCount(files, notes)}.` : "It's empty.");
+  if (inner.length > 0) {
+    const names = inner.map(({ name }) => splitCategoryName(name)[1]);
+    lines.push(shorten(`That includes the categories inside it: ${names.join(', ')}.`, 500));
+  }
+  if (files > 0) lines.push("Its folder goes to Drive's trash, where it stays for 30 days.");
+  if (notes > 0) lines.push("Notes are only kept here, so they can't be restored.");
+  return {
+    reply: {
+      type: 'choices',
+      text: lines.join('\n'),
+      choices: [
+        { id: `remove-category:${category.id}:${items.length}`, title: 'Yes, delete it' },
+        { id: `keep-category:${category.id}`, title: 'No, keep it' },
+      ],
+    },
+  };
+}
+
+/** `expected` is how many items the question mentioned. */
+async function answerRemoveCategory(
+  context: Context,
+  action: 'remove-category' | 'keep-category',
+  categoryId: number,
+  expected: number,
+): Promise<Answer> {
+  const { db, member, services } = context;
+  const categories = await store.listCategories(db, member.spaceId);
+  const category = categories.find(({ id }) => id === categoryId);
+  if (!category) return { reply: say("I can't find that any more.") };
+  if (action === 'keep-category') return { reply: say(`OK, I kept ${category.name}.`) };
+
+  // The question can be tapped days later. If more was saved since, ask again.
+  const items = await store.listItemsUnder(db, category.id);
+  if (items.length !== expected) return askToRemoveCategory(context, categories, category);
+
+  await store.deleteCategory(db, category.id);
+  // Drive last: if this fails, the database change is undone too. Trashing the
+  // folder takes its files along, and lets them be restored together.
+  const folderId = await services.files.findFolder(splitCategoryName(category.name));
+  // Without a folder, because it was renamed in Drive, trash the files themselves.
+  const doomed = folderId ? [folderId] : items.flatMap((item) => item.driveFileId ?? []);
+  for (let i = 0; i < doomed.length; i += MOVES_AT_ONCE) {
+    const group = doomed.slice(i, i + MOVES_AT_ONCE);
+    await Promise.all(group.map((id) => services.files.remove(id)));
+  }
+  const inTrash = items.some((item) => item.driveFileId)
+    ? " You can still restore its files from Drive's trash for 30 days."
+    : '';
+  return { reply: say(`Deleted the category ${category.name}.${inTrash}`) };
 }
 
 // --- Finding ---

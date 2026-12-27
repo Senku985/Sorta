@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { FileStore } from './messages.ts';
 
@@ -35,9 +35,9 @@ export function localFiles(root: string): FileStore {
       await mkdir(join(root, folder), { recursive: true });
       await rename(from, join(root, folder, fileId));
     },
-    async remove(fileId) {
+    async remove(id) {
       const paths = await readdir(root, { recursive: true });
-      const folder = paths.find((path) => path.endsWith(fileId));
+      const folder = paths.find((path) => path === id || basename(path) === id);
       if (folder) await rm(join(root, folder), { recursive: true });
     },
     async read(fileId) {
