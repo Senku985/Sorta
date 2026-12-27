@@ -31,12 +31,14 @@ Sorta:  [Laplace_slides.pdf]
 | Send many files at once | Replies once, and asks one question about all the unclear ones |
 | Type a category's name after being asked | Files everything it just asked about |
 | Reply `move to GET207` to an item | Moves it, in Drive too |
-| Use a name like `Sister / Maths` | Makes a folder inside a folder |
-| Send `move Maths to Sister / Maths` | Moves everything in a category |
-| Send `rename Maths to Algebra` | Renames a category or file, in Drive too |
+| Use a name like `Home / Repairs` | Makes a folder inside a folder |
+| Send `move category Repairs to Home / Repairs` | Moves everything in a category |
+| Send `rename category Repairs to Painting` | Renames it, in Drive too. `rename file scan to Week 3` works the same way |
 | Reply `rename to Week 3 slides` to an item | Renames that one |
+| Reply to a sorted file with just a name | Asks if it's a file name, a category or a note |
+| Send `help` | Explains the commands |
 | Send `find laplace slides` | Sends the file, or a list if several match |
-| Send `list` | Shows each category and how much is in it |
+| Send `list` | Shows each category, and how many files and notes are in it |
 | Reply `delete` to an item | Deletes it. Files go to Drive's trash for 30 days |
 | Send the same file again | Tells you where you already have it |
 | Send a password | Refuses to keep it |

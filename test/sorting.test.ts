@@ -49,13 +49,13 @@ describe('files', () => {
   });
 
   test('naming an inner folder picks it over its parent', () => {
-    const sister: Category = { id: 5, name: 'Sister', kind: 'general', parentId: null };
-    const maths: Category = { id: 6, name: 'Sister / Maths', kind: 'general', parentId: 5 };
-    const both = [...all, sister, maths];
-    expect(sortFile({ caption: 'sister/maths page 1' }, both, none)).toMatchObject({
-      category: maths,
+    const home: Category = { id: 5, name: 'Home', kind: 'general', parentId: null };
+    const repairs: Category = { id: 6, name: 'Home / Repairs', kind: 'general', parentId: 5 };
+    const both = [...all, home, repairs];
+    expect(sortFile({ caption: 'home/repairs page 1' }, both, none)).toMatchObject({
+      category: repairs,
     });
-    expect(sortFile({ caption: 'for my sister' }, both, none)).toMatchObject({ category: sister });
+    expect(sortFile({ caption: 'for my home' }, both, none)).toMatchObject({ category: home });
   });
 
   test('a prerequisite mentioned once does not confuse it', () => {

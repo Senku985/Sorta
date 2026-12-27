@@ -3,7 +3,7 @@
  * with no database or network, so each rule is easy to test and explain.
  */
 
-/** The name of an inner category includes its parent: "Sister / Maths". */
+/** The name of an inner category includes its parent: "Home / Repairs". */
 export type Category = {
   id: number;
   name: string;
@@ -13,7 +13,7 @@ export type Category = {
 
 const SEPARATOR = ' / ';
 
-/** "Sister / Maths" is the folder Maths inside the folder Sister. */
+/** "Home / Repairs" is the folder Repairs inside the folder Home. */
 export function splitCategoryName(name: string): string[] {
   return name.split(SEPARATOR);
 }
@@ -52,7 +52,7 @@ function escapeForRegex(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** Tidies a name someone typed, like "sister/maths", into "Sister / Maths". */
+/** Tidies a name someone typed, like "home/repairs", into "Home / Repairs". */
 export function readCategoryName(typed: string): string {
   return typed
     .replace(/[.!\s]+$/, '')
@@ -119,7 +119,7 @@ export function sortFile(
       c.kind === 'general' &&
       new RegExp(`\\b${escapeForRegex(c.name.replace(/(?<=..)s$/i, ''))}s?\\b`, 'i').test(caption),
   );
-  // "Sister / Maths" also mentions "Sister", so the inner folder wins.
+  // "Home / Repairs" also mentions "Home", so the inner folder wins.
   const inner = mentioned.filter((c) => c.parentId !== null);
   const named = inner.length > 0 ? inner : mentioned;
   if (named.length === 1 && named[0]) return { sure: true, category: named[0] };

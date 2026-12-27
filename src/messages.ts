@@ -37,7 +37,7 @@ export type Chat = {
 
 /** Where files are kept. Google Drive in real use, a local folder on your laptop. */
 export type FileStore = {
-  /** The id of a category's folder, if it exists. The path is like ['Sister', 'Maths']. */
+  /** The id of a category's folder, if it exists. The path is like ['Home', 'Repairs']. */
   findFolder(path: string[]): Promise<string | undefined>;
   /** Finds or creates a folder. Two calls at once could create it twice, so take turns. */
   makeFolder(path: string[]): Promise<string>;
