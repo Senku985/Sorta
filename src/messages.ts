@@ -45,8 +45,8 @@ export type FileStore = {
   rename(id: string, name: string): Promise<void>;
   save(folderId: string, file: FileContent): Promise<string>;
   move(fileId: string, folderId: string): Promise<void>;
-  /** Does nothing if the file is already gone. */
-  remove(fileId: string): Promise<void>;
+  /** Works for both files and folders. Does nothing if it is already gone. */
+  remove(id: string): Promise<void>;
   read(fileId: string): Promise<Uint8Array<ArrayBuffer>>;
   link(fileId: string): string;
 };

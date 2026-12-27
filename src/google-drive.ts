@@ -132,9 +132,9 @@ export function googleDrive(login: GoogleLogin): FileStore {
     },
 
     // Goes to Drive's trash, where it can be restored for 30 days.
-    async remove(fileId) {
+    async remove(id) {
       try {
-        await call(`${FILES}/${fileId}`, json('PATCH', { trashed: true }));
+        await call(`${FILES}/${id}`, json('PATCH', { trashed: true }));
       } catch (error) {
         const isGone = error instanceof DriveError && error.status === 404;
         if (!isGone) throw error;

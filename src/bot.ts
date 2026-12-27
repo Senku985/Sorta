@@ -31,16 +31,21 @@ type Answer = { reply: Reply; itemId?: number | null };
 
 type Context = { db: Db; member: Member; services: Services };
 
-/** Once no file has arrived for this long, the batch is over and gets its reply. */
-export const PAUSE_SECONDS = 6;
+/**
+ * Once no file has arrived for this long, the batch is over and gets its reply.
+ * On a slow network, photos sent together have arrived 13 seconds apart.
+ */
+export const PAUSE_SECONDS = 20;
 /** Unsorted files closer together than this are asked about, and filed, together. */
 const BATCH_GAP_SECONDS = 120;
 const MOVES_AT_ONCE = 8;
 
 const UNSORTED_FOLDER = 'Unsorted';
+const NOT_SORTED = 'Not sorted yet';
 const MAX_CHOICES = 10; // WhatsApp's limit for one list
 const MAX_NAME_LENGTH = 24; // WhatsApp's limit for one list row
 const MAX_TITLE_LENGTH = 100;
+const MAX_RESULT_LENGTH = 300; // ten of these fit in one list message
 const MAX_NOTE_LENGTH = 4000; // WhatsApp allows 4096 characters in a reply
 
 const HELP = `*How Sorta works*
@@ -50,6 +55,7 @@ Send me a note, photo or file. I'll save it in the right category, or ask you wh
 • *list*: see all your categories
 • *find beach*: search for "beach"
 • *find Recipes*: see what's in a category
+• *find not sorted*: see what still needs a category
 
 *Change one note, photo or file*
 Reply to it with:
@@ -60,6 +66,7 @@ Reply to it with:
 *Change a whole category*
 • *rename category Food to Recipes*
 • *move category Food to Recipes*: put everything in Food into Recipes
+• *delete category Food*: remove it and everything in it. I'll check with you first
 
 *Good to know*
 • *Home / Repairs* means a category called Repairs inside Home.
@@ -199,6 +206,12 @@ async function handleText(context: Context, text: string, replyTo?: string): Pro
   }
 
   const categories = await store.listCategories(db, member.spaceId);
+  const [, saidCategory, unwanted = ''] =
+    text.match(/^delete\s+(category\s+|folder\s+)?(.+)$/i) ?? [];
+  const doomed = findCategoryByName(categories, unwanted);
+  if (doomed) return askToRemoveCategory(context, categories, doomed);
+  if (saidCategory) return { reply: say(noCategoryCalled(unwanted)) };
+
   const [, isExplicit, from = '', to = ''] =
     text.match(/^move\s+(category\s+|folder\s+)?(.+?)\s+to\s+(.+)$/i) ?? [];
   const source = findCategoryByName(categories, from);
@@ -260,8 +273,11 @@ function askWhatNameIsFor(item: Item, name: string): Question {
 }
 
 async function handleChoice(context: Context, choiceId: string): Promise<Answer> {
-  const [action, itemId, ...rest] = choiceId.split(':');
-  const item = await store.getItem(context.db, context.member.spaceId, Number(itemId));
+  const [action, id, ...rest] = choiceId.split(':');
+  if (action === 'remove-category' || action === 'keep-category') {
+    return answerRemoveCategory(context, action, Number(id), Number(rest[0]));
+  }
+  const item = await store.getItem(context.db, context.member.spaceId, Number(id));
   if (!item) return { reply: say("I can't find that any more.") };
   const text = rest.join(':');
   if (action === 'open') return open(context, item);
@@ -666,6 +682,70 @@ async function remove({ db, services }: Context, item: Item): Promise<Answer> {
   };
 }
 
+/** Deleting a category can take many items with it, so it always needs a yes. */
+async function askToRemoveCategory(
+  { db }: Context,
+  categories: Category[],
+  category: Category,
+): Promise<Answer> {
+  const items = await store.listItemsUnder(db, category.id);
+  const files = items.filter((item) => item.driveFileId).length;
+  const notes = items.length - files;
+  const inner = categories.filter((other) => other.parentId === category.id);
+
+  const lines = [`Delete the category *${category.name}*?`];
+  lines.push(items.length > 0 ? `It has ${describeCount(files, notes)}.` : "It's empty.");
+  if (inner.length > 0) {
+    const names = inner.map(({ name }) => splitCategoryName(name)[1]);
+    lines.push(shorten(`That includes the categories inside it: ${names.join(', ')}.`, 500));
+  }
+  if (files > 0) lines.push("Its folder goes to Drive's trash, where it stays for 30 days.");
+  if (notes > 0) lines.push("Notes are only kept here, so they can't be restored.");
+  return {
+    reply: {
+      type: 'choices',
+      text: lines.join('\n'),
+      choices: [
+        { id: `remove-category:${category.id}:${items.length}`, title: 'Yes, delete it' },
+        { id: `keep-category:${category.id}`, title: 'No, keep it' },
+      ],
+    },
+  };
+}
+
+/** `expected` is how many items the question mentioned. */
+async function answerRemoveCategory(
+  context: Context,
+  action: 'remove-category' | 'keep-category',
+  categoryId: number,
+  expected: number,
+): Promise<Answer> {
+  const { db, member, services } = context;
+  const categories = await store.listCategories(db, member.spaceId);
+  const category = categories.find(({ id }) => id === categoryId);
+  if (!category) return { reply: say("I can't find that any more.") };
+  if (action === 'keep-category') return { reply: say(`OK, I kept ${category.name}.`) };
+
+  // The question can be tapped days later. If more was saved since, ask again.
+  const items = await store.listItemsUnder(db, category.id);
+  if (items.length !== expected) return askToRemoveCategory(context, categories, category);
+
+  await store.deleteCategory(db, category.id);
+  // Drive last: if this fails, the database change is undone too. Trashing the
+  // folder takes its files along, and lets them be restored together.
+  const folderId = await services.files.findFolder(splitCategoryName(category.name));
+  // Without a folder, because it was renamed in Drive, trash the files themselves.
+  const doomed = folderId ? [folderId] : items.flatMap((item) => item.driveFileId ?? []);
+  for (let i = 0; i < doomed.length; i += MOVES_AT_ONCE) {
+    const group = doomed.slice(i, i + MOVES_AT_ONCE);
+    await Promise.all(group.map((id) => services.files.remove(id)));
+  }
+  const inTrash = items.some((item) => item.driveFileId)
+    ? " You can still restore its files from Drive's trash for 30 days."
+    : '';
+  return { reply: say(`Deleted the category ${category.name}.${inTrash}`) };
+}
+
 // --- Finding ---
 
 /** "64 files, 2 notes". Notes are counted apart because they aren't in Drive. */
@@ -681,7 +761,7 @@ async function list({ db, member }: Context): Promise<Answer> {
   // An inner category is listed under its parent, and counts towards it.
   const totals = new Map<string, { files: number; notes: number; inner: string[] }>();
   for (const { name, files, notes } of counts) {
-    const [main = '', inner] = splitCategoryName(name ?? 'Not sorted yet');
+    const [main = '', inner] = splitCategoryName(name ?? NOT_SORTED);
     const group = totals.get(main) ?? { files: 0, notes: 0, inner: [] };
     group.files += files;
     group.notes += notes;
@@ -694,6 +774,9 @@ async function list({ db, member }: Context): Promise<Answer> {
   ]);
   const example = counts[0]?.name ?? 'laplace';
   const text = ['You have saved:', ...lines, '', `Send *find ${example}* to look inside.`];
+  if (counts.some(({ name }) => name === null)) {
+    text.push('Send *find not sorted* to see what still needs a category.');
+  }
   return { reply: say(shorten(text.join('\n'), MAX_NOTE_LENGTH)) };
 }
 
@@ -717,30 +800,57 @@ async function find(context: Context, query: string): Promise<Answer> {
       );
     if (inCategory) break;
   }
-  const searchWords = words.slice(nameLength).join(' ');
+  // "find not sorted" looks inside what `list` calls "Not sorted yet".
+  const unsorted = inCategory
+    ? null
+    : query.trim().match(/^(?:not sorted(?: yet)?|unsorted)\b(.*)/is);
+  const searchWords = unsorted?.[1] ?? words.slice(nameLength).join(' ');
 
-  const items = await store.searchItems(
+  const found = await store.searchItems(
     db,
     member.spaceId,
     searchWords.replace(/[^\p{L}\p{N}]+/gu, ' '),
-    inCategory?.id,
-    MAX_CHOICES,
+    unsorted ? 'unsorted' : inCategory?.id,
+    MAX_CHOICES + 1, // one extra, to know if there are more
   );
+  const items = found.slice(0, MAX_CHOICES);
   const [only] = items;
+  if (!only && unsorted && !searchWords.trim()) {
+    return { reply: say('Everything is sorted.') };
+  }
   if (!only) return { reply: say(`I found nothing for "${shorten(query, 80)}".`) };
   if (items.length === 1) return open(context, only);
 
+  // WhatsApp posts the tapped row in the chat, so a row is only a number. The
+  // message itself has the details, and any links in it can be opened from there.
+  const lines = items.map((item, i) => {
+    const where =
+      unsorted || item.categoryId === inCategory?.id
+        ? ''
+        : ` (${item.categoryName ?? 'not sorted yet'})`;
+    return `${i + 1}. ${describeResult(item)}${where}`;
+  });
   return {
     reply: {
       type: 'choices',
-      text: `Here's what matches "${shorten(query, 80)}". Which one?`,
-      choices: items.map((item) => ({
-        id: `open:${item.id}`,
-        title: shorten(item.title, MAX_NAME_LENGTH),
-        description: shorten(`${item.categoryName ?? UNSORTED_FOLDER} · ${item.title}`, 72),
-      })),
+      text: [
+        `Here's what matches "${shorten(query, 80)}":`,
+        ...lines,
+        '',
+        ...(found.length > items.length
+          ? [`There are more. These are the first ${items.length}.`]
+          : []),
+        'Which one should I open?',
+      ].join('\n'),
+      choices: items.map((item, i) => ({ id: `open:${item.id}`, title: `${i + 1}` })),
     },
   };
+}
+
+/** A note's first line, long enough to keep a link whole. A file's name. */
+function describeResult(item: Item): string {
+  const firstLine = item.kind === 'note' ? item.text?.split('\n')[0] : undefined;
+  return shorten(firstLine ?? item.title, MAX_RESULT_LENGTH);
 }
 
 async function open({ services }: Context, item: Item): Promise<Answer> {

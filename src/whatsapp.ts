@@ -25,6 +25,8 @@ type WhatsAppMessage = {
   document?: Media;
   contacts?: { name?: { formatted_name?: string }; phones?: { phone?: string }[] }[];
   interactive?: { list_reply?: { id: string } };
+  unsupported?: { type?: string };
+  errors?: { code?: number }[];
 };
 
 type Webhook = { entry?: { changes?: { value?: { messages?: WhatsAppMessage[] } }[] }[] };
@@ -41,6 +43,12 @@ export function parseWebhook(body: string): Incoming[] {
 function parseMessage(message: WhatsAppMessage): Incoming | undefined {
   // Reactions aren't something to keep, and answering them would waste a reply.
   if (message.type === 'reaction') return undefined;
+  // WhatsApp sends one of these ahead of an album. Its photos follow as normal messages.
+  if (message.type === 'unsupported') {
+    const details = JSON.stringify({ kind: message.unsupported, errors: message.errors });
+    console.warn(`Ignored message ${message.id}: WhatsApp could not pass it on. ${details}`);
+    return undefined;
+  }
   // WhatsApp can hide the number of someone with a username, so Sorta can't tell who it is.
   if (!message.from) {
     console.warn(`Ignored message ${message.id}: WhatsApp did not include the sender's number.`);

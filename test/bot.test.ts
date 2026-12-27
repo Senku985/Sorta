@@ -62,7 +62,8 @@ test('finds files and notes', async () => {
 
   await bot.text('find get207');
   expect(bot.last().reply).toMatchObject({ type: 'choices', choices: { length: 2 } });
-  await bot.tap('GET207 Fourier.txt');
+  expect(bot.lastText()).toContain('1. GET207 Fourier.txt\n2. GET207 Laplace_slides.txt\n');
+  await bot.tap('1');
   expect(bot.lastText()).toBe('[GET207 Fourier.txt]');
 
   await bot.text('rice, eggs, milk');
@@ -71,6 +72,30 @@ test('finds files and notes', async () => {
 
   await bot.text("find o'brien & (sons) !");
   expect(bot.lastText()).toContain('I found nothing');
+});
+
+test('shows what is not sorted yet, so it can be sorted', async () => {
+  await bot.text('Groceries: rice');
+  await bot.text('find not sorted');
+  expect(bot.lastText()).toBe('Everything is sorted.');
+
+  for (let i = 1; i <= 11; i += 1) await bot.text(`mystery ${i}`);
+  await bot.text('find Not sorted yet');
+  expect(bot.lastText()).toContain('1. mystery 11\n2. mystery 10\n');
+  expect(bot.lastText()).toContain('There are more. These are the first 10.');
+  expect(bot.lastText()).not.toContain('rice');
+
+  await bot.text('find unsorted 7');
+  expect(bot.lastText()).toContain('mystery 7');
+});
+
+test('lists links in full, and a tap sends only the number', async () => {
+  const link = `https://example.com/${'path/'.repeat(20)}`;
+  await bot.text(`Phone numbers: ${link}`);
+  await bot.text('Groceries: https://example.com/shop');
+  await bot.text('find example.com');
+  expect(bot.lastText()).toContain(`${link} (Phone numbers)`);
+  expect(bot.last().reply).toMatchObject({ choices: [{ title: '1' }, { title: '2' }] });
 });
 
 test('deletes a note, and a redelivered message does not bring it back', async () => {
@@ -108,6 +133,51 @@ test('keeps the item if Drive cannot delete its file', async () => {
   expect(await bot.countItems()).toBe(1);
 });
 
+test('deletes a whole category, but only after a yes', async () => {
+  await bot.files({ contents: 'page 1' }, { contents: 'page 2' });
+  await bot.text('Home / Repairs', bot.last().id);
+  await bot.text('Home: call the landlord');
+  await bot.text('Groceries: rice');
+
+  await bot.text('delete category home');
+  expect(bot.lastText()).toContain('*Home*?\nIt has 2 files, 1 note.\n');
+  expect(bot.lastText()).toContain('inside it: Repairs.');
+  await bot.tap('No, keep it');
+  expect(await bot.countItems()).toBe(4);
+
+  await bot.text('delete home');
+  const question = bot.last().reply;
+  await bot.text('Home: pay the plumber');
+  if (question.type !== 'choices') throw new Error('Expected a question');
+  const choiceId = question.choices[0]?.id ?? '';
+  await bot.receive({ id: 'late', from: OWNER, type: 'choice', choiceId });
+  expect(bot.lastText()).toContain('It has 2 files, 2 notes.');
+
+  const folder = await bot.services.files.findFolder(['Home']);
+  expect(folder).toBeDefined();
+  await bot.tap('Yes, delete it');
+  expect(bot.lastText()).toContain('Deleted the category Home. You can still restore');
+  expect(await bot.services.files.findFolder(['Home'])).toBeUndefined();
+  await bot.text('list');
+  expect(bot.lastText()).toContain('You have saved:\n• *Groceries*: 1 note\n\n');
+
+  await bot.text('delete category home');
+  expect(bot.lastText()).toContain('I don\'t have a category called "home"');
+  await bot.text('delete old emails');
+  expect(bot.lastText()).toContain('Where should');
+});
+
+test('keeps the whole category if Drive cannot delete its folder', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  await bot.files({ contents: 'page 1' }, { contents: 'page 2' });
+  await bot.text('Home', bot.last().id);
+  await bot.text('delete category Home');
+  vi.spyOn(bot.services.files, 'remove').mockRejectedValueOnce(new Error('down'));
+  await bot.tap('Yes, delete it');
+  expect(bot.lastText()).toContain('Something went wrong');
+  expect(await bot.countItems()).toBe(2);
+});
+
 test('lists categories with how much is in each', async () => {
   await bot.text('list');
   expect(bot.lastText()).toBe("You haven't saved anything yet.");
@@ -118,7 +188,7 @@ test('lists categories with how much is in each', async () => {
   await bot.text('something mysterious');
   await bot.text('list');
   expect(bot.lastText()).toBe(
-    'You have saved:\n• *Groceries*: 2 notes\n• *Workouts*: 1 note\n• *Not sorted yet*: 1 note\n\nSend *find Groceries* to look inside.',
+    'You have saved:\n• *Groceries*: 2 notes\n• *Workouts*: 1 note\n• *Not sorted yet*: 1 note\n\nSend *find Groceries* to look inside.\nSend *find not sorted* to see what still needs a category.',
   );
 });
 

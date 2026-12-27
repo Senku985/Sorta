@@ -42,6 +42,7 @@ test("passes Meta's webhook check only with the right token", async () => {
 });
 
 test('understands each kind of WhatsApp message', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   const base = { id: '1', from: OWNER };
   const document = { id: 'm1', mime_type: 'application/pdf', filename: 'a.pdf', caption: 'GET209' };
   const [file, tap, contact, sticker, ...rest] = parseWebhook(
@@ -55,6 +56,7 @@ test('understands each kind of WhatsApp message', () => {
       },
       { ...base, type: 'sticker' },
       { ...base, type: 'reaction' },
+      { ...base, type: 'unsupported', errors: [{ code: 131051 }] },
     ),
   );
   expect(file).toMatchObject({ kind: 'document', mediaId: 'm1', replyTo: 'earlier' });
@@ -62,6 +64,8 @@ test('understands each kind of WhatsApp message', () => {
   expect(contact).toMatchObject({ type: 'text', text: 'Ada +234 803 123 4567' });
   expect(sticker).toMatchObject({ type: 'unsupported' });
   expect(rest).toHaveLength(0);
+  expect(warn).toHaveBeenCalledOnce();
+  warn.mockRestore();
 });
 
 test('skips delivery receipts', () => {
