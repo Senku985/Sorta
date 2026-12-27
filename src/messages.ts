@@ -41,6 +41,8 @@ export type FileStore = {
   findFolder(path: string[]): Promise<string | undefined>;
   /** Finds or creates a folder. Two calls at once could create it twice, so take turns. */
   makeFolder(path: string[]): Promise<string>;
+  /** Works for both files and folders. */
+  rename(id: string, name: string): Promise<void>;
   save(folderId: string, file: FileContent): Promise<string>;
   move(fileId: string, folderId: string): Promise<void>;
   /** Does nothing if the file is already gone. */

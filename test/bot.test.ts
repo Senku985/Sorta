@@ -175,6 +175,50 @@ test('moves everything in a category, then drops the empty one', async () => {
   expect(bot.lastText()).toContain('one folder deep');
 });
 
+test('renames a category and its folder', async () => {
+  await bot.files({ contents: 'page 1' }, { contents: 'page 2' });
+  await bot.text('Sister / Maths', bot.last().id);
+  await bot.text('rename sister / maths to algebra');
+  expect(bot.lastText()).toBe('Renamed Sister / Maths to Sister / Algebra.');
+  await bot.text('rename Sister to Ada');
+  await bot.text('list');
+  expect(bot.lastText()).toContain('• Ada: 2\n   – Algebra: 2\n\n');
+
+  // The files are where the new names say, so later ones join them.
+  await bot.timePasses(600);
+  await bot.files({ contents: 'page 3', caption: 'Ada / Algebra' });
+  expect(await bot.services.files.findFolder(['Ada', 'Algebra'])).toBeDefined();
+  await bot.text('find Ada');
+  expect(bot.last().reply).toMatchObject({ choices: { length: 3 } });
+
+  await bot.text('rename Ada to Groceries');
+  expect(bot.lastText()).toContain('You already have Groceries');
+  await bot.text('rename Workouts to Ada / Workouts');
+  expect(bot.lastText()).toContain('send *move Workouts to Ada / Workouts*');
+  await bot.text('rename nothing to Something');
+  expect(bot.lastText()).toContain('I don\'t have a category or file called "nothing"');
+});
+
+test('renames a file, keeping its ending', async () => {
+  const rename = vi.spyOn(bot.services.files, 'rename');
+  const [photo] = await bot.files({ contents: 'board' });
+  await bot.text('rename to Circuit / diagram', photo);
+  expect(bot.lastText()).toMatch(/^Renamed Photo .*\.jpg to Circuit diagram\.jpg\.$/);
+  expect(rename).toHaveBeenLastCalledWith(expect.any(String), 'Circuit diagram.jpg');
+
+  await bot.text('rename circuit diagram to Ohms law.jpg');
+  await bot.text('find ohms');
+  expect(bot.lastText()).toBe('[Ohms law.jpg]');
+
+  await bot.files({ contents: 'x' }, { contents: 'y' });
+  await bot.text('rename to Something', bot.last().id);
+  expect(bot.lastText()).toContain("can't tell which item");
+
+  await bot.files({ name: 'scan.txt', contents: '1' }, { name: 'scan.txt', contents: '2' });
+  await bot.text('rename scan.txt to Notes');
+  expect(bot.lastText()).toContain('You have 2 files called "scan.txt"');
+});
+
 test('keeps one copy of the same file', async () => {
   await bot.file('GET209.txt', 'same');
   await bot.tap('GET209');

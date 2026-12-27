@@ -65,6 +65,8 @@ test('makes a folder inside a folder', async () => {
     ['Maths', 'folder-2'],
   ]);
   expect(await drive.findFolder(['Sister', 'Maths'])).toBe(maths);
+  await drive.rename(maths, 'Algebra');
+  expect(google.requests.at(-1)).toBe(`PATCH /drive/v3/files/${maths}`);
 });
 
 test('moves a file, unless it is already there', async () => {

@@ -104,6 +104,10 @@ export function googleDrive(login: GoogleLogin): FileStore {
       return folderId;
     },
 
+    async rename(id, name) {
+      await call(`${FILES}/${id}`, json('PATCH', { name }));
+    },
+
     async save(folderId, file) {
       // Two steps, as Drive requires for files over 5 MB: describe it, then send it.
       const session = await call(

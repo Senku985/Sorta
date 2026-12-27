@@ -14,7 +14,6 @@ export type Item = {
   categoryId: number | null;
   categoryName: string | null;
   driveFileId: string | null;
-  fileName: string | null;
   mimeType: string | null;
 };
 
@@ -24,7 +23,7 @@ const fullName = `coalesce(p.name || ' / ', '') || c.name`;
 const selectItem = `
   select i.id, i.kind, i.title, i.text, i.created_at as "createdAt",
          i.category_id as "categoryId", ${fullName} as "categoryName",
-         i.drive_file_id as "driveFileId", f.name as "fileName", f.mime_type as "mimeType"
+         i.drive_file_id as "driveFileId", f.mime_type as "mimeType"
   from items i
   left join categories c on c.id = i.category_id
   left join categories p on p.id = c.parent_id
@@ -99,6 +98,19 @@ export async function createCategory(
     [spaceId, name, kind, parentId],
   );
   return (rows[0] as { id: number }).id;
+}
+
+export async function renameCategory(
+  db: Db,
+  categoryId: number,
+  name: string,
+  kind: Category['kind'],
+): Promise<void> {
+  await db.query('update categories set name = $2, kind = $3 where id = $1', [
+    categoryId,
+    name,
+    kind,
+  ]);
 }
 
 /** Removes a category if nothing is in it: no items, and no inner categories. */
@@ -195,6 +207,10 @@ export async function markSentAgain(db: Db, itemId: number): Promise<void> {
   await db.query('update items set created_at = clock_timestamp() where id = $1', [itemId]);
 }
 
+export async function setTitle(db: Db, itemId: number, title: string): Promise<void> {
+  await db.query('update items set title = $2 where id = $1', [itemId, title]);
+}
+
 export async function setCategory(db: Db, itemIds: number[], categoryId: number): Promise<void> {
   await db.query('update items set category_id = $2 where id = any($1)', [itemIds, categoryId]);
 }
@@ -265,6 +281,17 @@ export async function getItemByFile(
 
 export async function listItemsIn(db: Db, categoryId: number): Promise<Item[]> {
   const { rows } = await db.query<Item>(`${selectItem} where i.category_id = $1`, [categoryId]);
+  return rows;
+}
+
+/** Files with this name. The ending, like ".pdf", can be left out. */
+export async function listFilesNamed(db: Db, spaceId: number, name: string): Promise<Item[]> {
+  const { rows } = await db.query<Item>(
+    `${selectItem}
+     where i.space_id = $1 and i.file_id is not null
+       and lower($2) in (lower(i.title), lower(regexp_replace(i.title, '\\.[^. ]+$', '')))`,
+    [spaceId, name],
+  );
   return rows;
 }
 

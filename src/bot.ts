@@ -40,6 +40,7 @@ const MOVES_AT_ONCE = 8;
 const UNSORTED_FOLDER = 'Unsorted';
 const MAX_CHOICES = 10; // WhatsApp's limit for one list
 const MAX_NAME_LENGTH = 24; // WhatsApp's limit for one list row
+const MAX_TITLE_LENGTH = 100;
 const MAX_NOTE_LENGTH = 4000; // WhatsApp allows 4096 characters in a reply
 
 const HELP = `Send me a note, photo or file and I'll sort it.
@@ -49,6 +50,7 @@ const HELP = `Send me a note, photo or file and I'll sort it.
 • Reply *move to GET207* to something to refile it
 • Use *GET207 / Notes* for a folder inside a folder
 • *move Maths to Sister / Maths*: move everything in a category
+• *rename Maths to Algebra*: rename a category or file
 • Send many files at once and I'll ask about them once
 • Reply *delete* to something to remove it
 • Start a note with *Groceries:* to choose where it goes`;
@@ -193,6 +195,13 @@ async function handleText(context: Context, text: string, replyTo?: string): Pro
   if (source && (to.includes('/') || findCategoryByName(categories, to))) {
     return moveCategory(context, source, to);
   }
+
+  const newTitle = replyTo ? text.match(/^rename\s+to\s+(.+)$/i)?.[1] : undefined;
+  if (newTitle) {
+    return repliedTo ? renameItem(context, repliedTo, newTitle) : { reply: say(WHICH_ITEM) };
+  }
+  const [, oldName, newName] = text.match(/^rename\s+(.+?)\s+to\s+(.+)$/i) ?? [];
+  if (oldName && newName) return renameByName(context, oldName, newName);
 
   // A reply to "Where should this go?" is the category's name.
   if (repliedToAll[0]?.categoryId === null && !text.includes('\n')) {
@@ -507,6 +516,77 @@ async function moveCategory(context: Context, source: Category, to: string): Pro
   return { reply };
 }
 
+// --- Renaming ---
+
+async function renameByName(context: Context, from: string, to: string): Promise<Answer> {
+  const { db, member } = context;
+  const categories = await store.listCategories(db, member.spaceId);
+  const category = findCategoryByName(categories, from);
+  if (category) return renameCategory(context, categories, category, to);
+
+  const files = await store.listFilesNamed(db, member.spaceId, from);
+  const [file] = files;
+  const name = shorten(from, 80);
+  if (!file) return { reply: say(`I don't have a category or file called "${name}".`) };
+  if (files.length === 1) return renameItem(context, file, to);
+  return {
+    reply: say(
+      `You have ${files.length} files called "${name}". Use "find", open the one you mean, then reply to it with *rename to ${shorten(to, 80)}*.`,
+    ),
+  };
+}
+
+async function renameItem({ db, services }: Context, item: Item, typed: string): Promise<Answer> {
+  let title = typed.replace(/[\\/\s]+/g, ' ').trim();
+  // Keep the ending, or the file might not open.
+  const ending = item.kind === 'note' ? '' : (item.title.match(/\.[^. ]+$/)?.[0] ?? '');
+  if (!title.toLowerCase().endsWith(ending.toLowerCase())) title += ending;
+  if (title.length > MAX_TITLE_LENGTH) {
+    const reply = say(`Names can have up to ${MAX_TITLE_LENGTH} characters. Try a shorter one?`);
+    return { itemId: item.id, reply };
+  }
+
+  await store.setTitle(db, item.id, title);
+  if (item.driveFileId) await services.files.rename(item.driveFileId, title);
+  return { itemId: item.id, reply: say(`Renamed ${item.title} to ${title}.`) };
+}
+
+/** Renames a category and its Drive folder. An inner one stays inside its parent. */
+async function renameCategory(
+  { db, services }: Context,
+  categories: Category[],
+  category: Category,
+  to: string,
+): Promise<Answer> {
+  const path = splitCategoryName(category.name);
+  const parent = path.length > 1 ? path[0] : undefined;
+  // "rename Sister / Maths to Algebra" and "... to Sister / Algebra" mean the same.
+  const newName = readCategoryName(parent && !to.includes('/') ? `${parent}/${to}` : to);
+  const problem = findNameProblem(newName);
+  if (problem) return { reply: say(problem) };
+
+  const newPath = splitCategoryName(newName);
+  const newParent = newPath.length > 1 ? newPath[0] : undefined;
+  if (newParent?.toLowerCase() !== parent?.toLowerCase()) {
+    return { reply: say(`To put it somewhere else, send *move ${category.name} to ${newName}*.`) };
+  }
+  const taken = findCategoryByName(categories, newName);
+  if (taken && taken.id !== category.id) {
+    return {
+      reply: say(
+        `You already have ${taken.name}. To combine them, send *move ${category.name} to ${taken.name}*.`,
+      ),
+    };
+  }
+
+  const { name, kind } = readNamePart(newPath.at(-1) ?? '');
+  await store.renameCategory(db, category.id, name, parent ? 'general' : kind);
+  // The folder only exists once a file has gone in it.
+  const folderId = await services.files.findFolder(path);
+  if (folderId) await services.files.rename(folderId, name);
+  return { reply: say(`Renamed ${category.name} to ${newName}.`) };
+}
+
 // --- Deleting ---
 
 async function remove({ db, services }: Context, item: Item): Promise<Answer> {
@@ -595,7 +675,7 @@ async function open({ services }: Context, item: Item): Promise<Answer> {
     return { itemId: item.id, reply: say(shorten(item.text ?? item.title, MAX_NOTE_LENGTH)) };
   }
   const file = {
-    name: item.fileName ?? item.title,
+    name: item.title,
     mimeType: item.mimeType ?? 'application/octet-stream',
     bytes: await services.files.read(item.driveFileId),
   };

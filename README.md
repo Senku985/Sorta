@@ -33,6 +33,8 @@ Sorta:  [Laplace_slides.pdf]
 | Reply `move to GET207` to an item | Moves it, in Drive too |
 | Use a name like `Sister / Maths` | Makes a folder inside a folder |
 | Send `move Maths to Sister / Maths` | Moves everything in a category |
+| Send `rename Maths to Algebra` | Renames a category or file, in Drive too |
+| Reply `rename to Week 3 slides` to an item | Renames that one |
 | Send `find laplace slides` | Sends the file, or a list if several match |
 | Send `list` | Shows each category and how much is in it |
 | Reply `delete` to an item | Deletes it. Files go to Drive's trash for 30 days |
@@ -107,7 +109,7 @@ erDiagram
 
 - **Files live in your own Google Drive.** It has free space, and you can browse it without Sorta or open the files in tools like NotebookLM. Postgres remembers what each file is and where it went. Text notes are not files, so they live in Postgres.
 - **Sorta can't see the rest of your Drive.** It asks for Google's `drive.file` permission, which only covers files it created. That also means it can't use course folders you made by hand, so it makes its own inside a `Sorta` folder.
-- **Folders are found by name.** If you delete one, Sorta makes it again. If you rename one in Drive, Sorta starts a new one with the old name.
+- **Folders are found by name.** If you delete one, Sorta makes it again. If you rename or move one in Drive, Sorta starts a new one in the old place, so use `rename` and `move` in the chat instead.
 - **It is saved completely or not at all.** A file is uploaded first, then recorded in one database transaction. If Drive is down, nothing is recorded, Sorta says so, and you send it again.
 - **Slow work runs side by side, quick work takes turns.** Files upload to Drive at the same time. Database changes and new folders happen one at a time for each person, so forwarding ten PDFs at once can't create the same folder twice.
 - **A batch gets one reply.** Sorta waits 6 seconds after each file, and only the last one speaks up. The first version replied to every photo, and WhatsApp blocked it for sending too many messages when 64 arrived together.
