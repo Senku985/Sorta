@@ -47,7 +47,7 @@ const MAX_CHOICES = 10; // WhatsApp's limit for one list
 const MAX_NAME_LENGTH = 24; // WhatsApp's limit for one list row
 const MAX_TITLE_LENGTH = 100;
 const MAX_RESULT_LENGTH = 300; // ten of these fit in one list message
-const MAX_NOTE_LENGTH = 4000; // WhatsApp allows 4096 characters in a reply
+const MAX_MESSAGE_LENGTH = 4096; // WhatsApp's limit. Longer text goes in several messages
 
 const HELP = `*How Sorta works*
 Send me a note, photo or file. I'll save it in the right category, or ask you which one. Send many files at once and I'll ask only once.
@@ -147,11 +147,29 @@ async function respond(
   if (!answer) return;
 
   try {
-    const replyId = await sendReply(chat, message.from, answer.reply);
-    if (answer.itemId !== undefined) await store.linkMessage(pool, replyId, answer.itemId);
+    for (const part of splitReply(answer.reply)) {
+      const replyId = await sendReply(chat, message.from, part);
+      if (answer.itemId !== undefined) await store.linkMessage(pool, replyId, answer.itemId);
+    }
   } catch (error) {
     console.error(`Could not reply to message ${message.id}:`, error);
   }
+}
+
+/** Long text becomes several messages, split at the end of a line or word if possible. */
+function splitReply(reply: Reply): Reply[] {
+  if (reply.type !== 'text') return [reply];
+  const parts: Reply[] = [];
+  let rest = reply.text;
+  while (rest.length > MAX_MESSAGE_LENGTH) {
+    const start = rest.slice(0, MAX_MESSAGE_LENGTH);
+    const breakAt = [start.lastIndexOf('\n'), start.lastIndexOf(' ')].find(
+      (at) => at > MAX_MESSAGE_LENGTH / 2,
+    );
+    parts.push(say(rest.slice(0, breakAt ?? MAX_MESSAGE_LENGTH)));
+    rest = rest.slice(breakAt === undefined ? MAX_MESSAGE_LENGTH : breakAt + 1);
+  }
+  return [...parts, say(rest)];
 }
 
 /** WhatsApp refuses some file types, so fall back to a link. */
@@ -192,7 +210,8 @@ async function handleText(context: Context, text: string, replyTo?: string): Pro
     };
   }
 
-  const query = text.match(/^find\s+(.+)/is)?.[1];
+  // A longer message is a note, like an email that starts "Find attached...".
+  const query = isShort(text) ? text.match(/^find\s+(.+)/i)?.[1] : undefined;
   if (query) return find(context, query);
 
   const repliedTo = replyTo ? await store.getItemByMessage(db, member.spaceId, replyTo) : undefined;
@@ -806,7 +825,7 @@ async function list({ db, member }: Context): Promise<Answer> {
   if (counts.some(({ name }) => name === null)) {
     text.push('Send *find not sorted* to see what still needs a category.');
   }
-  return { reply: say(shorten(text.join('\n'), MAX_NOTE_LENGTH)) };
+  return { reply: say(text.join('\n')) };
 }
 
 async function find(context: Context, query: string): Promise<Answer> {
@@ -884,7 +903,7 @@ function describeResult(item: Item): string {
 
 async function open({ services }: Context, item: Item): Promise<Answer> {
   if (!item.driveFileId || item.kind === 'note') {
-    return { itemId: item.id, reply: say(shorten(item.text ?? item.title, MAX_NOTE_LENGTH)) };
+    return { itemId: item.id, reply: say(item.text ?? item.title) };
   }
   if (!(await services.files.exists(item.driveFileId))) {
     const text = [
