@@ -357,7 +357,7 @@ export async function searchItems(
   db: Db,
   spaceId: number,
   words: string,
-  categoryId: number | undefined,
+  category: number | 'unsorted' | undefined,
   limit: number,
 ): Promise<Item[]> {
   // plainto_tsquery joins words with "&" (and). Swapping in "|" (or) widens the search.
@@ -369,10 +369,18 @@ export async function searchItems(
        ${selectItem} cross join q
        where i.space_id = $1
          and ($3::bigint is null or $3 in (c.id, c.parent_id))
+         and (not $6 or i.category_id is null)
          and (numnode(q.query) = 0 or i.search @@ q.query)
        order by ts_rank(i.search, q.query) desc, i.id desc
        limit $4`,
-      [spaceId, words, categoryId, limit, operator],
+      [
+        spaceId,
+        words,
+        category === 'unsorted' ? null : category,
+        limit,
+        operator,
+        category === 'unsorted',
+      ],
     );
     if (rows.length > 0) return rows;
   }

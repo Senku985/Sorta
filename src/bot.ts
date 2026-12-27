@@ -41,6 +41,7 @@ const BATCH_GAP_SECONDS = 120;
 const MOVES_AT_ONCE = 8;
 
 const UNSORTED_FOLDER = 'Unsorted';
+const NOT_SORTED = 'Not sorted yet';
 const MAX_CHOICES = 10; // WhatsApp's limit for one list
 const MAX_NAME_LENGTH = 24; // WhatsApp's limit for one list row
 const MAX_TITLE_LENGTH = 100;
@@ -54,6 +55,7 @@ Send me a note, photo or file. I'll save it in the right category, or ask you wh
 • *list*: see all your categories
 • *find beach*: search for "beach"
 • *find Recipes*: see what's in a category
+• *find not sorted*: see what still needs a category
 
 *Change one note, photo or file*
 Reply to it with:
@@ -685,7 +687,7 @@ async function list({ db, member }: Context): Promise<Answer> {
   // An inner category is listed under its parent, and counts towards it.
   const totals = new Map<string, { files: number; notes: number; inner: string[] }>();
   for (const { name, files, notes } of counts) {
-    const [main = '', inner] = splitCategoryName(name ?? 'Not sorted yet');
+    const [main = '', inner] = splitCategoryName(name ?? NOT_SORTED);
     const group = totals.get(main) ?? { files: 0, notes: 0, inner: [] };
     group.files += files;
     group.notes += notes;
@@ -698,6 +700,9 @@ async function list({ db, member }: Context): Promise<Answer> {
   ]);
   const example = counts[0]?.name ?? 'laplace';
   const text = ['You have saved:', ...lines, '', `Send *find ${example}* to look inside.`];
+  if (counts.some(({ name }) => name === null)) {
+    text.push('Send *find not sorted* to see what still needs a category.');
+  }
   return { reply: say(shorten(text.join('\n'), MAX_NOTE_LENGTH)) };
 }
 
@@ -721,16 +726,24 @@ async function find(context: Context, query: string): Promise<Answer> {
       );
     if (inCategory) break;
   }
-  const searchWords = words.slice(nameLength).join(' ');
+  // "find not sorted" looks inside what `list` calls "Not sorted yet".
+  const unsorted = inCategory
+    ? null
+    : query.trim().match(/^(?:not sorted(?: yet)?|unsorted)\b(.*)/is);
+  const searchWords = unsorted?.[1] ?? words.slice(nameLength).join(' ');
 
-  const items = await store.searchItems(
+  const found = await store.searchItems(
     db,
     member.spaceId,
     searchWords.replace(/[^\p{L}\p{N}]+/gu, ' '),
-    inCategory?.id,
-    MAX_CHOICES,
+    unsorted ? 'unsorted' : inCategory?.id,
+    MAX_CHOICES + 1, // one extra, to know if there are more
   );
+  const items = found.slice(0, MAX_CHOICES);
   const [only] = items;
+  if (!only && unsorted && !searchWords.trim()) {
+    return { reply: say('Everything is sorted.') };
+  }
   if (!only) return { reply: say(`I found nothing for "${shorten(query, 80)}".`) };
   if (items.length === 1) return open(context, only);
 
@@ -738,7 +751,9 @@ async function find(context: Context, query: string): Promise<Answer> {
   // message itself has the details, and any links in it can be opened from there.
   const lines = items.map((item, i) => {
     const where =
-      item.categoryId === inCategory?.id ? '' : ` (${item.categoryName ?? 'not sorted yet'})`;
+      unsorted || item.categoryId === inCategory?.id
+        ? ''
+        : ` (${item.categoryName ?? 'not sorted yet'})`;
     return `${i + 1}. ${describeResult(item)}${where}`;
   });
   return {
@@ -748,6 +763,9 @@ async function find(context: Context, query: string): Promise<Answer> {
         `Here's what matches "${shorten(query, 80)}":`,
         ...lines,
         '',
+        ...(found.length > items.length
+          ? [`There are more. These are the first ${items.length}.`]
+          : []),
         'Which one should I open?',
       ].join('\n'),
       choices: items.map((item, i) => ({ id: `open:${item.id}`, title: `${i + 1}` })),

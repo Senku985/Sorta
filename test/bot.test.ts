@@ -74,6 +74,21 @@ test('finds files and notes', async () => {
   expect(bot.lastText()).toContain('I found nothing');
 });
 
+test('shows what is not sorted yet, so it can be sorted', async () => {
+  await bot.text('Groceries: rice');
+  await bot.text('find not sorted');
+  expect(bot.lastText()).toBe('Everything is sorted.');
+
+  for (let i = 1; i <= 11; i += 1) await bot.text(`mystery ${i}`);
+  await bot.text('find Not sorted yet');
+  expect(bot.lastText()).toContain('1. mystery 11\n2. mystery 10\n');
+  expect(bot.lastText()).toContain('There are more. These are the first 10.');
+  expect(bot.lastText()).not.toContain('rice');
+
+  await bot.text('find unsorted 7');
+  expect(bot.lastText()).toContain('mystery 7');
+});
+
 test('lists links in full, and a tap sends only the number', async () => {
   const link = `https://example.com/${'path/'.repeat(20)}`;
   await bot.text(`Phone numbers: ${link}`);
@@ -128,7 +143,7 @@ test('lists categories with how much is in each', async () => {
   await bot.text('something mysterious');
   await bot.text('list');
   expect(bot.lastText()).toBe(
-    'You have saved:\n• *Groceries*: 2 notes\n• *Workouts*: 1 note\n• *Not sorted yet*: 1 note\n\nSend *find Groceries* to look inside.',
+    'You have saved:\n• *Groceries*: 2 notes\n• *Workouts*: 1 note\n• *Not sorted yet*: 1 note\n\nSend *find Groceries* to look inside.\nSend *find not sorted* to see what still needs a category.',
   );
 });
 

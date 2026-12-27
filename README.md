@@ -38,6 +38,7 @@ Sorta:  [Laplace_slides.pdf]
 | Reply to a sorted file with just a name | Asks if it's a file name, a category or a note |
 | Send `help` | Explains the commands |
 | Send `find laplace slides` | Sends the file, or a list if several match |
+| Send `find not sorted` | Lists what still needs a category |
 | Send `list` | Shows each category, and how many files and notes are in it |
 | Reply `delete` to an item | Deletes it. Files go to Drive's trash for 30 days |
 | Send the same file again | Tells you where you already have it |
