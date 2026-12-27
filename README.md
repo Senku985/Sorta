@@ -31,6 +31,8 @@ Sorta:  [Laplace_slides.pdf]
 | Send many files at once | Replies once, and asks one question about all the unclear ones |
 | Type a category's name after being asked | Files everything it just asked about |
 | Reply `move to GET207` to an item | Moves it, in Drive too |
+| Use a name like `Sister / Maths` | Makes a folder inside a folder |
+| Send `move Maths to Sister / Maths` | Moves everything in a category |
 | Send `find laplace slides` | Sends the file, or a list if several match |
 | Send `list` | Shows each category and how much is in it |
 | Reply `delete` to an item | Deletes it. Files go to Drive's trash for 30 days |
@@ -76,6 +78,7 @@ erDiagram
   users ||--o{ space_members : "belongs to"
   spaces ||--o{ space_members : "has"
   spaces ||--o{ categories : "has"
+  categories |o--o{ categories : "is inside"
   categories |o--o{ items : "holds"
   files |o--o{ items : "is in"
   items |o--o{ messages : "is about"
@@ -93,6 +96,7 @@ erDiagram
 
 - **Everything is an item.** A grocery list is an item with text. A PDF is an item with a file. New kinds of notes don't need new tables.
 - **Categories are rows, not code.** Adding "Recipes" doesn't change the app.
+- **A category can sit inside one other category.** `parent_id` points to the parent, so `GET209 / Past questions` is two rows. It stops at one level to keep filing quick. Sorta only picks an inner category when you name it, because guessing between "Notes" and "Past questions" would often be wrong.
 - **One category per item.** This keeps sorting and Drive folders simple. An empty category means "still need to ask".
 - **Files are separate from items.** Sharing a file with a class later adds a second item that points to the same file.
 - **`messages` does two jobs.** WhatsApp can deliver a message twice, and the primary key makes it count once. It also lets `move to GET207` find the item you replied to. A question about a whole batch has no single item, so that column stays empty.
@@ -109,7 +113,7 @@ erDiagram
 - **A batch gets one reply.** Sorta waits 6 seconds after each file, and only the last one speaks up. The first version replied to every photo, and WhatsApp blocked it for sending too many messages when 64 arrived together.
 - **As few replies as possible, and none to strangers.** WhatsApp charges for replies beyond a free allowance.
 
-**Built with** TypeScript, [Hono](https://hono.dev) for the web server, and plain SQL through `pg`. There is no ORM, so the database design is readable in [one file](migrations/001_first_version.sql).
+**Built with** TypeScript, [Hono](https://hono.dev) for the web server, and plain SQL through `pg`. There is no ORM, so the database design is readable in [a few short files](migrations/).
 
 ## What it costs
 
@@ -147,6 +151,8 @@ In the chat, `/file slides.pdf` sends a file and `/reply move to GET207` replies
 4. **Hosting.** Import the repository on [Vercel](https://vercel.com/new) and add every setting from `.env.example` except the two `OWNER_` ones.
 5. **Connect them.** In Meta's webhook settings, enter `https://<your-app>.vercel.app/webhook` and your verify token, then subscribe to `messages`. Add your privacy policy link under App settings and publish the app, because Meta may hold back messages until it is live.
 6. **Check it.** Run `npm run check -- <Messaging account id>`. It tests every setting and links your Meta app to your WhatsApp account, which Meta needs before it sends any messages.
+
+When an update adds a file to `migrations/`, run `npm run db:migrate` before you merge it. The running version keeps working with the new tables, but the new version doesn't work with the old ones.
 
 To leave the test number later, you need a phone number that isn't in use on WhatsApp.
 

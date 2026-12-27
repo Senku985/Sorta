@@ -8,10 +8,10 @@ import {
   type WordVotes,
 } from '../src/sorting.ts';
 
-const get209: Category = { id: 1, name: 'GET209', kind: 'course' };
-const eee213: Category = { id: 2, name: 'LAG-EEE213', kind: 'course' };
-const groceries: Category = { id: 3, name: 'Groceries', kind: 'general' };
-const workouts: Category = { id: 4, name: 'Workouts', kind: 'general' };
+const get209: Category = { id: 1, name: 'GET209', kind: 'course', parentId: null };
+const eee213: Category = { id: 2, name: 'LAG-EEE213', kind: 'course', parentId: null };
+const groceries: Category = { id: 3, name: 'Groceries', kind: 'general', parentId: null };
+const workouts: Category = { id: 4, name: 'Workouts', kind: 'general', parentId: null };
 const all = [get209, eee213, groceries, workouts];
 
 const votes = (words: Record<string, Record<number, number>>): WordVotes =>
@@ -34,8 +34,9 @@ describe('course codes', () => {
 });
 
 test('typed names are tidied', () => {
-  expect(readCategoryName('get 207.')).toEqual({ name: 'GET207', kind: 'course' });
-  expect(readCategoryName(' recipes ')).toEqual({ name: 'Recipes', kind: 'general' });
+  expect(readCategoryName('get 207.')).toBe('GET207');
+  expect(readCategoryName(' recipes ')).toBe('Recipes');
+  expect(readCategoryName('get 207/ past  questions')).toBe('GET207 / Past questions');
 });
 
 describe('files', () => {
@@ -45,6 +46,16 @@ describe('files', () => {
     expect(sortFile({ ...file, caption: undefined }, all, none)).toMatchObject({
       category: get209,
     });
+  });
+
+  test('naming an inner folder picks it over its parent', () => {
+    const sister: Category = { id: 5, name: 'Sister', kind: 'general', parentId: null };
+    const maths: Category = { id: 6, name: 'Sister / Maths', kind: 'general', parentId: 5 };
+    const both = [...all, sister, maths];
+    expect(sortFile({ caption: 'sister/maths page 1' }, both, none)).toMatchObject({
+      category: maths,
+    });
+    expect(sortFile({ caption: 'for my sister' }, both, none)).toMatchObject({ category: sister });
   });
 
   test('a prerequisite mentioned once does not confuse it', () => {

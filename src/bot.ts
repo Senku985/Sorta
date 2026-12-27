@@ -9,9 +9,11 @@ import {
   type Category,
   findCategoryByName,
   readCategoryName,
+  readNamePart,
   type Sorted,
   sortFile,
   sortNote,
+  splitCategoryName,
 } from './sorting.ts';
 
 export type Services = {
@@ -45,6 +47,8 @@ const HELP = `Send me a note, photo or file and I'll sort it.
 • *find* laplace slides: search what you saved
 • *list*: see your categories and how much is in each
 • Reply *move to GET207* to something to refile it
+• Use *GET207 / Notes* for a folder inside a folder
+• *move Maths to Sister / Maths*: move everything in a category
 • Send many files at once and I'll ask about them once
 • Reply *delete* to something to remove it
 • Start a note with *Groceries:* to choose where it goes`;
@@ -182,12 +186,20 @@ async function handleText(context: Context, text: string, replyTo?: string): Pro
     return { reply: say("Sharing with a class isn't ready yet. This stays just yours.") };
   }
 
+  const [, from = '', to = ''] = (!replyTo && text.match(/^move\s+(.+?)\s+to\s+(.+)$/i)) || [];
+  const categories = await store.listCategories(db, member.spaceId);
+  const source = findCategoryByName(categories, from);
+  // "Move groceries to Sunday" is a note, so the target must exist or look like a folder.
+  if (source && (to.includes('/') || findCategoryByName(categories, to))) {
+    return moveCategory(context, source, to);
+  }
+
   // A reply to "Where should this go?" is the category's name.
   if (repliedToAll[0]?.categoryId === null && !text.includes('\n')) {
     return fileUnder(context, repliedToAll, text);
   }
   // So is typing an existing category's name right after being asked.
-  if (!replyTo && findCategoryByName(await store.listCategories(db, member.spaceId), text)) {
+  if (!replyTo && findCategoryByName(categories, text)) {
     const waiting = await store.getNewestUnsorted(db, member.spaceId);
     if (waiting) return fileUnder(context, await listWaitingWith(context, waiting), text);
   }
@@ -263,11 +275,11 @@ async function saveFile(services: Services, message: IncomingFile): Promise<Save
 
   let driveFileId: string | undefined;
   if (!(await store.getItemByFile(pool, member.spaceId, sha256))) {
-    const folder = sorted.sure ? sorted.category.name : UNSORTED_FOLDER;
+    const folder = splitCategoryName(sorted.sure ? sorted.category.name : UNSORTED_FOLDER);
     const folderId =
       (await files.findFolder(folder)) ??
       (await inTurn(services, message, () => files.makeFolder(folder)));
-    if (!folderId) throw new Error(`Could not make a folder for ${folder}`);
+    if (!folderId) throw new Error(`Could not make the folder ${folder.join('/')}`);
     driveFileId = await files.save(folderId, { name, mimeType: message.mimeType, bytes });
   }
 
@@ -400,8 +412,14 @@ function listChoices(action: string, { guesses, newCourse }: Guesses): Choice[] 
     ...(newCourse ? [{ title: newCourse, description: 'New course' }] : []),
     ...guesses.map(({ name }) => ({ title: name })),
   ]
-    .map((choice) => ({ ...choice, id: `${action}:${choice.title}` }))
-    .slice(0, MAX_CHOICES);
+    .slice(0, MAX_CHOICES)
+    .map((choice) => {
+      const id = `${action}:${choice.title}`;
+      if (choice.title.length <= MAX_NAME_LENGTH) return { ...choice, id };
+      // Too long for one row, so "Sister / Maths assignment" goes on two lines.
+      const [parent, inner = ''] = splitCategoryName(choice.title);
+      return { id, title: inner, description: `in ${parent}` };
+    });
 }
 
 // --- Moving ---
@@ -413,16 +431,12 @@ async function fileUnder(
   typedName: string,
 ): Promise<Answer> {
   const only = items.length === 1 ? items[0] : undefined;
-  const wanted = readCategoryName(typedName);
-  if (!wanted.name || wanted.name.length > MAX_NAME_LENGTH) {
-    const reply = say(`Category names can have up to ${MAX_NAME_LENGTH} characters. Try another?`);
-    return { itemId: only?.id ?? null, reply };
-  }
+  const problem = findNameProblem(typedName);
+  if (problem) return { itemId: only?.id ?? null, reply: say(problem) };
 
   const categories = await store.listCategories(db, member.spaceId);
   const known = findCategoryByName(categories, typedName);
-  const category: Category =
-    known ?? (await store.createCategory(db, member.spaceId, wanted.name, wanted.kind));
+  const category = known ?? (await createCategory(db, member, categories, typedName));
 
   if (only?.categoryId === category.id) {
     return { itemId: only.id, reply: say(`That's already in ${category.name}.`) };
@@ -435,7 +449,7 @@ async function fileUnder(
   // If a move fails, the database change is undone. Trying again skips files already moved.
   const driveFileIds = items.flatMap((item) => item.driveFileId ?? []);
   if (driveFileIds.length > 0) {
-    const folderId = await services.files.makeFolder(category.name);
+    const folderId = await services.files.makeFolder(splitCategoryName(category.name));
     for (let i = 0; i < driveFileIds.length; i += MOVES_AT_ONCE) {
       const group = driveFileIds.slice(i, i + MOVES_AT_ONCE);
       await Promise.all(group.map((id) => services.files.move(id, folderId)));
@@ -443,9 +457,54 @@ async function fileUnder(
   }
 
   const isNew = known ? '' : ', a new category';
-  if (!only) return { reply: say(`Saved all ${items.length} to ${category.name}${isNew}.`) };
-  const verb = only.categoryId === null ? 'Saved' : 'Moved';
+  const verb = items[0]?.categoryId === null ? 'Saved' : 'Moved';
+  if (!only) return { reply: say(`${verb} all ${items.length} to ${category.name}${isNew}.`) };
   return { itemId: only.id, reply: say(`${verb} to ${category.name}${isNew}.`) };
+}
+
+function findNameProblem(typedName: string): string | undefined {
+  const parts = splitCategoryName(readCategoryName(typedName));
+  if (parts.length > 2) return 'I can only go one folder deep, like *Sister / Maths*. Try another?';
+  if (parts.some((part) => !part || part.length > MAX_NAME_LENGTH)) {
+    return `Category names can have up to ${MAX_NAME_LENGTH} characters. Try another?`;
+  }
+  return undefined;
+}
+
+/** For "Sister / Maths", also creates Sister if it is new. */
+async function createCategory(
+  db: Db,
+  member: Member,
+  categories: Category[],
+  typedName: string,
+): Promise<Category> {
+  const [first = '', inner] = splitCategoryName(readCategoryName(typedName));
+  const { name, kind } = readNamePart(first);
+  const existing = findCategoryByName(categories, name);
+  const main = existing ?? {
+    id: await store.createCategory(db, member.spaceId, name, kind),
+    name,
+    kind,
+    parentId: null,
+  };
+  if (!inner) return main;
+  return {
+    id: await store.createCategory(db, member.spaceId, inner, 'general', main.id),
+    name: readCategoryName(`${main.name}/${inner}`),
+    kind: 'general',
+    parentId: main.id,
+  };
+}
+
+/** Moves everything in one category to another, and drops the empty one. */
+async function moveCategory(context: Context, source: Category, to: string): Promise<Answer> {
+  const items = await store.listItemsIn(context.db, source.id);
+  if (items.length === 0)
+    return { reply: say(`There's nothing in ${source.name} itself to move.`) };
+
+  const { reply } = await fileUnder(context, items, to);
+  await store.deleteCategoryIfEmpty(context.db, source.id);
+  return { reply };
 }
 
 // --- Deleting ---
@@ -467,7 +526,19 @@ async function list({ db, member }: Context): Promise<Answer> {
   const counts = await store.countItems(db, member.spaceId);
   if (counts.length === 0) return { reply: say("You haven't saved anything yet.") };
 
-  const lines = counts.map(({ name, count }) => `• ${name ?? 'Not sorted yet'}: ${count}`);
+  // An inner category is listed under its parent, and counts towards it.
+  const totals = new Map<string, { total: number; inner: string[] }>();
+  for (const { name, count } of counts) {
+    const [main = '', inner] = splitCategoryName(name ?? 'Not sorted yet');
+    const group = totals.get(main) ?? { total: 0, inner: [] };
+    group.total += count;
+    if (inner) group.inner.push(`   – ${inner}: ${count}`);
+    totals.set(main, group);
+  }
+  const lines = [...totals].flatMap(([main, { total, inner }]) => [
+    `• ${main}: ${total}`,
+    ...inner,
+  ]);
   const example = counts[0]?.name ?? 'laplace';
   const text = ['You have saved:', ...lines, '', `Send *find ${example}* to look inside.`];
   return { reply: say(shorten(text.join('\n'), MAX_NOTE_LENGTH)) };
@@ -477,12 +548,23 @@ async function find(context: Context, query: string): Promise<Answer> {
   const { db, member } = context;
   const categories = await store.listCategories(db, member.spaceId);
 
-  // "find GET207 laplace" means: search for "laplace" inside GET207.
+  // "find GET207 laplace" means: search for "laplace" inside GET207. A category's
+  // name can be several words, so try the longest match first.
   const words = query.trim().split(/\s+/);
-  const inCategory =
-    findCategoryByName(categories, query) ?? findCategoryByName(categories, words[0] ?? '');
-  const isWholeQuery = inCategory && findCategoryByName(categories, query) === inCategory;
-  const searchWords = !inCategory ? query : isWholeQuery ? '' : words.slice(1).join(' ');
+  let inCategory: Category | undefined;
+  let nameLength = words.length;
+  for (; nameLength > 0; nameLength -= 1) {
+    const typed = words.slice(0, nameLength).join(' ');
+    inCategory =
+      findCategoryByName(categories, typed) ??
+      // "find Maths" is enough when only one parent has a Maths.
+      findOnly(
+        categories,
+        (c) => splitCategoryName(c.name)[1]?.toLowerCase() === typed.toLowerCase(),
+      );
+    if (inCategory) break;
+  }
+  const searchWords = words.slice(nameLength).join(' ');
 
   const items = await store.searchItems(
     db,
@@ -519,6 +601,11 @@ async function open({ services }: Context, item: Item): Promise<Answer> {
   };
   const link = services.files.link(item.driveFileId);
   return { itemId: item.id, reply: { type: 'file', kind: item.kind, file, link } };
+}
+
+function findOnly<T>(list: T[], matches: (value: T) => boolean): T | undefined {
+  const found = list.filter(matches);
+  return found.length === 1 ? found[0] : undefined;
 }
 
 function shorten(text: string, maxLength: number): string {

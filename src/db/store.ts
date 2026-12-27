@@ -18,12 +18,16 @@ export type Item = {
   mimeType: string | null;
 };
 
+/** An inner category is named with its parent: "Sister / Maths". */
+const fullName = `coalesce(p.name || ' / ', '') || c.name`;
+
 const selectItem = `
   select i.id, i.kind, i.title, i.text, i.created_at as "createdAt",
-         i.category_id as "categoryId", c.name as "categoryName",
+         i.category_id as "categoryId", ${fullName} as "categoryName",
          i.drive_file_id as "driveFileId", f.name as "fileName", f.mime_type as "mimeType"
   from items i
   left join categories c on c.id = i.category_id
+  left join categories p on p.id = c.parent_id
   left join files f on f.id = i.file_id`;
 
 const selectMember = `
@@ -72,11 +76,12 @@ export async function linkMessage(db: Db, messageId: string, itemId: number | nu
 /** Most recently used first, so the likeliest ones are easy to tap. */
 export async function listCategories(db: Db, spaceId: number): Promise<Category[]> {
   const { rows } = await db.query<Category>(
-    `select c.id, c.name, c.kind from categories c
+    `select c.id, ${fullName} as name, c.kind, c.parent_id as "parentId" from categories c
+     left join categories p on p.id = c.parent_id
      left join items i on i.category_id = c.id
      where c.space_id = $1
-     group by c.id
-     order by max(i.created_at) desc nulls last, c.name`,
+     group by c.id, p.id
+     order by max(i.created_at) desc nulls last, ${fullName}`,
     [spaceId],
   );
   return rows;
@@ -87,17 +92,30 @@ export async function createCategory(
   spaceId: number,
   name: string,
   kind: Category['kind'],
-): Promise<Category> {
-  const { rows } = await db.query<Category>(
-    'insert into categories (space_id, name, kind) values ($1, $2, $3) returning id, name, kind',
-    [spaceId, name, kind],
+  parentId?: number,
+): Promise<number> {
+  const { rows } = await db.query<{ id: number }>(
+    'insert into categories (space_id, name, kind, parent_id) values ($1, $2, $3, $4) returning id',
+    [spaceId, name, kind, parentId],
   );
-  return rows[0] as Category;
+  return (rows[0] as { id: number }).id;
+}
+
+/** Removes a category if nothing is in it: no items, and no inner categories. */
+export async function deleteCategoryIfEmpty(db: Db, categoryId: number): Promise<void> {
+  await db.query(
+    `delete from categories where id = $1
+       and not exists (select 1 from items where category_id = $1)
+       and not exists (select 1 from categories where parent_id = $1)`,
+    [categoryId],
+  );
 }
 
 /**
  * For each word in `text`, counts how often each category has used it before.
  * Postgres reduces words to their stem, so "eggs" and "egg" count as one word.
+ * Items in an inner category vote for its parent, because choosing between
+ * "Notes" and "Past questions" by their words would often be wrong.
  */
 export async function countWordVotes(db: Db, spaceId: number, text: string): Promise<WordVotes> {
   const { rows } = await db.query<{ word: string; categoryId: number | null; votes: number }>(
@@ -105,11 +123,13 @@ export async function countWordVotes(db: Db, spaceId: number, text: string): Pro
        select word from unnest(tsvector_to_array(to_tsvector('english', $2))) word
        where word !~ '^[0-9]'
      ), seen as (
-       select category_id, unnest(tsvector_to_array(search)) as word
-       from items where space_id = $1 and category_id is not null and kind = 'note'
+       select coalesce(c.parent_id, c.id) as category_id,
+              unnest(tsvector_to_array(i.search)) as word
+       from items i join categories c on c.id = i.category_id
+       where i.space_id = $1 and i.kind = 'note'
        union all
        select id, unnest(tsvector_to_array(to_tsvector('english', name || ' ' || starter_words)))
-       from categories where space_id = $1
+       from categories where space_id = $1 and parent_id is null
      )
      select message.word, seen.category_id as "categoryId", count(seen.word) as votes
      from message left join seen using (word)
@@ -199,11 +219,12 @@ export async function countItems(
   spaceId: number,
 ): Promise<{ name: string | null; count: number }[]> {
   const { rows } = await db.query<{ name: string | null; count: number }>(
-    `select c.name, count(*) from items i
+    `select ${fullName} as name, count(*) from items i
      left join categories c on c.id = i.category_id
+     left join categories p on p.id = c.parent_id
      where i.space_id = $1
-     group by c.id
-     order by c.id is null, count(*) desc, c.name`,
+     group by c.id, p.id
+     order by c.id is null, count(*) desc, ${fullName}`,
     [spaceId],
   );
   return rows;
@@ -240,6 +261,11 @@ export async function getItemByFile(
     sha256,
   ]);
   return rows[0];
+}
+
+export async function listItemsIn(db: Db, categoryId: number): Promise<Item[]> {
+  const { rows } = await db.query<Item>(`${selectItem} where i.category_id = $1`, [categoryId]);
+  return rows;
 }
 
 /** The newest item that is still waiting for a category. */
@@ -314,7 +340,7 @@ export async function searchItems(
        )
        ${selectItem} cross join q
        where i.space_id = $1
-         and ($3::bigint is null or i.category_id = $3)
+         and ($3::bigint is null or $3 in (c.id, c.parent_id))
          and (numnode(q.query) = 0 or i.search @@ q.query)
        order by ts_rank(i.search, q.query) desc, i.id desc
        limit $4`,

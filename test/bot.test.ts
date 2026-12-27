@@ -122,6 +122,59 @@ test('lists categories with how much is in each', async () => {
   );
 });
 
+test('files a batch in a folder inside a folder', async () => {
+  const makeFolder = vi.spyOn(bot.services.files, 'makeFolder');
+  await bot.files({ contents: 'page 1' }, { contents: 'page 2' });
+  await bot.text('sister/maths assignment', bot.last().id);
+  expect(bot.lastText()).toBe('Saved all 2 to Sister / Maths assignment, a new category.');
+  expect(makeFolder).toHaveBeenLastCalledWith(['Sister', 'Maths assignment']);
+
+  await bot.text('Sister: call her on Sunday');
+  expect(bot.lastText()).toBe('Saved to Sister.');
+  await bot.text('list');
+  expect(bot.lastText()).toContain('• Sister: 3\n   – Maths assignment: 2\n\n');
+
+  await bot.text('find sister');
+  expect(bot.last().reply).toMatchObject({ choices: { length: 3 } });
+  for (const query of ['find Sister / Maths assignment', 'find maths assignment']) {
+    await bot.text(query);
+    expect(bot.last().reply).toMatchObject({ choices: { length: 2 } });
+  }
+
+  await bot.timePasses(600);
+  await bot.file(undefined, 'page 3');
+  await bot.tap('Maths assignment');
+  expect(bot.lastText()).toBe('Saved to Sister / Maths assignment.');
+
+  await bot.text('mysterious thing');
+  await bot.text('a / b / c', bot.last().id);
+  expect(bot.lastText()).toContain('one folder deep');
+});
+
+test('courses can each have a folder with the same name', async () => {
+  await bot.text('question one', undefined);
+  await bot.text('GET209 / Past questions', bot.last().id);
+  await bot.text('question two');
+  await bot.text('GET207 / Past questions', bot.last().id);
+  expect(bot.lastText()).toBe('Saved to GET207 / Past questions, a new category.');
+});
+
+test('moves everything in a category, then drops the empty one', async () => {
+  await bot.files({ contents: 'page 1' }, { contents: 'page 2' });
+  await bot.text('Sister assignment', bot.last().id);
+  await bot.text('move sister assignment to Sister / Maths');
+  expect(bot.lastText()).toBe('Moved all 2 to Sister / Maths, a new category.');
+  await bot.text('list');
+  expect(bot.lastText()).toContain('• Sister: 2\n   – Maths: 2\n\n');
+
+  await bot.text('something unclear');
+  expect(JSON.stringify(bot.last().reply)).not.toContain('Sister assignment');
+  await bot.text('move groceries to Sunday');
+  expect(bot.lastText()).toContain('Where should "move groceries to Sunday" go?');
+  await bot.text('move sister / maths to a / b / c');
+  expect(bot.lastText()).toContain('one folder deep');
+});
+
 test('keeps one copy of the same file', async () => {
   await bot.file('GET209.txt', 'same');
   await bot.tap('GET209');

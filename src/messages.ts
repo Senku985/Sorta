@@ -37,10 +37,10 @@ export type Chat = {
 
 /** Where files are kept. Google Drive in real use, a local folder on your laptop. */
 export type FileStore = {
-  /** The id of a category's folder, if it exists. */
-  findFolder(name: string): Promise<string | undefined>;
+  /** The id of a category's folder, if it exists. The path is like ['Sister', 'Maths']. */
+  findFolder(path: string[]): Promise<string | undefined>;
   /** Finds or creates a folder. Two calls at once could create it twice, so take turns. */
-  makeFolder(name: string): Promise<string>;
+  makeFolder(path: string[]): Promise<string>;
   save(folderId: string, file: FileContent): Promise<string>;
   move(fileId: string, folderId: string): Promise<void>;
   /** Does nothing if the file is already gone. */

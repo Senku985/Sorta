@@ -3,7 +3,20 @@
  * with no database or network, so each rule is easy to test and explain.
  */
 
-export type Category = { id: number; name: string; kind: 'course' | 'general' };
+/** The name of an inner category includes its parent: "Sister / Maths". */
+export type Category = {
+  id: number;
+  name: string;
+  kind: 'course' | 'general';
+  parentId: number | null;
+};
+
+const SEPARATOR = ' / ';
+
+/** "Sister / Maths" is the folder Maths inside the folder Sister. */
+export function splitCategoryName(name: string): string[] {
+  return name.split(SEPARATOR);
+}
 
 /** For each word in a message: how often each category (by id) has used it. */
 export type WordVotes = Map<string, Map<number, number>>;
@@ -39,12 +52,19 @@ function escapeForRegex(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** Tidies a name someone typed, and works out whether it is a course. */
-export function readCategoryName(typed: string): Pick<Category, 'name' | 'kind'> {
-  const name = typed
-    .trim()
-    .replace(/[.!]+$/, '')
-    .replace(/\s+/g, ' ');
+/** Tidies a name someone typed, like "sister/maths", into "Sister / Maths". */
+export function readCategoryName(typed: string): string {
+  return typed
+    .replace(/[.!\s]+$/, '')
+    .split('/')
+    .map((part) => readNamePart(part).name)
+    .filter(Boolean)
+    .join(SEPARATOR);
+}
+
+/** Tidies a name without a slash, and works out whether it is a course. */
+export function readNamePart(typed: string): Pick<Category, 'name' | 'kind'> {
+  const name = typed.trim().replace(/\s+/g, ' ');
   if (/^(?:[a-z]{3}-)?[a-z]{3}[ -]?\d{3}$/i.test(name)) {
     return { name: tidyCourseCode(name), kind: 'course' };
   }
@@ -52,10 +72,20 @@ export function readCategoryName(typed: string): Pick<Category, 'name' | 'kind'>
 }
 
 export function findCategoryByName(categories: Category[], typed: string): Category | undefined {
-  const { name, kind } = readCategoryName(typed);
+  const name = readCategoryName(typed);
   const exact = categories.find((c) => c.name.toLowerCase() === name.toLowerCase());
-  if (exact || kind === 'general') return exact;
-  return categories.find((c) => c.kind === 'course' && isSameCourse(c.name, name));
+  if (exact) return exact;
+
+  // "EEE213 / Notes" should find "LAG-EEE213 / Notes".
+  const [main = '', ...inner] = splitCategoryName(name);
+  if (readNamePart(main).kind === 'general') return undefined;
+  return categories.find((c) => {
+    const [otherMain = '', ...otherInner] = splitCategoryName(c.name);
+    return (
+      isSameCourse(otherMain, main) &&
+      otherInner.join().toLowerCase() === inner.join().toLowerCase()
+    );
+  });
 }
 
 /** Notes: a label or course code decides, otherwise the words vote. */
@@ -83,14 +113,15 @@ export function sortFile(
 ): Sorted {
   const { ranked } = countVotes(categories, votes);
 
-  const named = categories.filter(
+  const caption = (file.caption ?? '').replace(/\s*\/\s*/g, SEPARATOR);
+  const mentioned = categories.filter(
     (c) =>
       c.kind === 'general' &&
-      file.caption &&
-      new RegExp(`\\b${escapeForRegex(c.name.replace(/(?<=..)s$/i, ''))}s?\\b`, 'i').test(
-        file.caption,
-      ),
+      new RegExp(`\\b${escapeForRegex(c.name.replace(/(?<=..)s$/i, ''))}s?\\b`, 'i').test(caption),
   );
+  // "Sister / Maths" also mentions "Sister", so the inner folder wins.
+  const inner = mentioned.filter((c) => c.parentId !== null);
+  const named = inner.length > 0 ? inner : mentioned;
   if (named.length === 1 && named[0]) return { sure: true, category: named[0] };
 
   return (
