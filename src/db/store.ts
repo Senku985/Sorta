@@ -26,21 +26,25 @@ const selectItem = `
   left join categories c on c.id = i.category_id
   left join files f on f.id = i.file_id`;
 
+const selectMember = `
+  select u.id as "userId", s.id as "spaceId"
+  from users u
+  join space_members m on m.user_id = u.id and m.role = 'owner'
+  join spaces s on s.id = m.space_id and s.kind = 'personal'
+  where u.whatsapp_number = $1`;
+
+export async function findMember(db: Db, whatsappNumber: string): Promise<Member | undefined> {
+  const { rows } = await db.query<Member>(selectMember, [whatsappNumber]);
+  return rows[0];
+}
+
 /**
  * Finds who sent a message, and locks their row until the transaction ends.
  * The lock means one person's messages are handled one at a time, so forwarding
- * ten PDFs at once can't create the same Drive folder twice.
+ * ten PDFs at once can't save one twice or create the same Drive folder twice.
  */
 export async function lockMember(db: Db, whatsappNumber: string): Promise<Member | undefined> {
-  const { rows } = await db.query<Member>(
-    `select u.id as "userId", s.id as "spaceId"
-     from users u
-     join space_members m on m.user_id = u.id and m.role = 'owner'
-     join spaces s on s.id = m.space_id and s.kind = 'personal'
-     where u.whatsapp_number = $1
-     for update of u`,
-    [whatsappNumber],
-  );
+  const { rows } = await db.query<Member>(`${selectMember} for update of u`, [whatsappNumber]);
   return rows[0];
 }
 
@@ -53,8 +57,11 @@ export async function acceptMessage(db: Db, messageId: string): Promise<boolean>
   return rowCount === 1;
 }
 
-/** Remembers that a message is about an item, so a reply to it can find the item. */
-export async function linkMessage(db: Db, messageId: string, itemId: number): Promise<void> {
+/**
+ * Remembers that a message is about an item, so a reply to it can find the item.
+ * An empty item means the message asked about a whole batch.
+ */
+export async function linkMessage(db: Db, messageId: string, itemId: number | null): Promise<void> {
   await db.query(
     `insert into messages (whatsapp_message_id, item_id) values ($1, $2)
      on conflict (whatsapp_message_id) do update set item_id = excluded.item_id`,
@@ -141,11 +148,13 @@ export async function createItem(
     caption?: string | undefined;
     text?: string | undefined;
     fileId?: number;
+    driveFileId?: string;
   },
 ): Promise<number> {
   const { rows } = await db.query<{ id: number }>(
-    `insert into items (space_id, added_by, kind, title, category_id, caption, text, file_id)
-     values ($1, $2, $3, $4, $5, $6, $7, $8) returning id`,
+    `insert into items (space_id, added_by, kind, title, category_id, caption, text, file_id,
+                        drive_file_id, created_at)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, clock_timestamp()) returning id`,
     [
       member.spaceId,
       member.userId,
@@ -155,17 +164,19 @@ export async function createItem(
       item.caption,
       item.text,
       item.fileId,
+      item.driveFileId,
     ],
   );
   return (rows[0] as { id: number }).id;
 }
 
-export async function setDriveFile(db: Db, itemId: number, driveFileId: string): Promise<void> {
-  await db.query('update items set drive_file_id = $2 where id = $1', [itemId, driveFileId]);
+/** Counts an item as just sent, so a file sent again joins the batch it came with. */
+export async function markSentAgain(db: Db, itemId: number): Promise<void> {
+  await db.query('update items set created_at = clock_timestamp() where id = $1', [itemId]);
 }
 
-export async function setCategory(db: Db, itemId: number, categoryId: number): Promise<void> {
-  await db.query('update items set category_id = $2 where id = $1', [itemId, categoryId]);
+export async function setCategory(db: Db, itemIds: number[], categoryId: number): Promise<void> {
+  await db.query('update items set category_id = $2 where id = any($1)', [itemIds, categoryId]);
 }
 
 /** Deletes an item, and the record of its file if no other item uses it. */
@@ -236,6 +247,50 @@ export async function getNewestUnsorted(db: Db, spaceId: number): Promise<Item |
   const { rows } = await db.query<Item>(
     `${selectItem} where i.space_id = $1 and i.category_id is null order by i.id desc limit 1`,
     [spaceId],
+  );
+  return rows[0];
+}
+
+/**
+ * The files that arrived in the same batch as this one, oldest first.
+ * A batch ends when no file follows within `maxGapSeconds`.
+ */
+export async function listBatch(
+  db: Db,
+  spaceId: number,
+  itemId: number,
+  maxGapSeconds: number,
+): Promise<Item[]> {
+  const { rows } = await db.query<Item>(
+    `with gaps as (
+       select id, created_at,
+              created_at - lag(created_at) over (order by created_at, id)
+                > make_interval(secs => $3) as starts_batch
+       from items where space_id = $1 and file_id is not null
+     ), batches as (
+       select id, count(*) filter (where starts_batch) over (order by created_at, id) as batch
+       from gaps
+     )
+     ${selectItem} join batches b on b.id = i.id
+     where b.batch = (select batch from batches where id = $2)
+     order by i.created_at, i.id`,
+    [spaceId, itemId, maxGapSeconds],
+  );
+  return rows;
+}
+
+/** If this message asked about a whole batch, the newest file still waiting from it. */
+export async function getItemAskedAbout(
+  db: Db,
+  spaceId: number,
+  messageId: string,
+): Promise<Item | undefined> {
+  const { rows } = await db.query<Item>(
+    `${selectItem} join messages m on m.whatsapp_message_id = $2 and m.item_id is null
+     where i.space_id = $1 and i.file_id is not null and i.category_id is null
+       and i.created_at <= m.created_at
+     order by i.created_at desc limit 1`,
+    [spaceId, messageId],
   );
   return rows[0];
 }

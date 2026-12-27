@@ -41,8 +41,11 @@ const file = { name: 'a.pdf', mimeType: 'application/pdf', bytes: new Uint8Array
 test('makes each folder once and logs in once', async () => {
   const google = fakeGoogle();
   const drive = googleDrive(login);
-  expect(await drive.save('GET209', file)).toBe('file-1');
-  await drive.save('GET209', file);
+  expect(await drive.findFolder('GET209')).toBeUndefined();
+  const folder = await drive.makeFolder('GET209');
+  expect(await drive.makeFolder('GET209')).toBe(folder);
+  expect(await drive.findFolder('GET209')).toBe(folder);
+  expect(await drive.save(folder, file)).toBe('file-1');
 
   expect(google.folders.map((f) => [f.name, f.parent])).toEqual([
     ['Sorta', 'root'],
@@ -51,13 +54,26 @@ test('makes each folder once and logs in once', async () => {
   expect(google.requests.filter((r) => r === 'POST /token')).toHaveLength(1);
 });
 
-test('moving creates the new folder and leaves the old one', async () => {
+test('moves a file, unless it is already there', async () => {
   const google = fakeGoogle();
   const drive = googleDrive(login);
-  await drive.save('GET209', file);
-  await drive.move('file-1', 'GET207');
-  expect(google.folders.at(-1)?.name).toBe('GET207');
+  await drive.move('file-1', 'folder-3');
   expect(google.requests.at(-1)).toBe('PATCH /drive/v3/files/file-1');
+  await drive.move('file-1', 'folder-2');
+  expect(google.requests.at(-1)).toBe('GET /drive/v3/files/file-1');
+});
+
+test('slows down when Google says it is going too fast', async () => {
+  let calls = 0;
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url.endsWith('/token')) return Response.json({ access_token: 't', expires_in: 3600 });
+    calls += 1;
+    return calls === 1
+      ? new Response('{"reason": "userRateLimitExceeded"}', { status: 403 })
+      : Response.json({});
+  });
+  await googleDrive(login).remove('file-1');
+  expect(calls).toBe(2);
 });
 
 test('deleting is fine with a file that is already gone, but not with other errors', async () => {

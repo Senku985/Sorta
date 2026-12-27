@@ -15,6 +15,9 @@ export function localFiles(root: string): FileStore {
   }
 
   return {
+    // A folder's id is its name.
+    findFolder: async (name) => name,
+    makeFolder: async (name) => name,
     async save(folder, file) {
       const fileId = randomUUID();
       await mkdir(join(root, folder, fileId), { recursive: true });
