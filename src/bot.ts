@@ -29,8 +29,13 @@ const MAX_NOTE_LENGTH = 4000; // WhatsApp allows 4096 characters in a reply
 const HELP = `Send me a note, photo or file and I'll sort it.
 
 • *find* laplace slides: search what you saved
+• *list*: see your categories and how much is in each
 • Reply *move to GET207* to something to refile it
+• Reply *delete* to something to remove it
 • Start a note with *Groceries:* to choose where it goes`;
+
+const WHICH_ITEM =
+  'I can\'t tell which item you mean. Use "find", open the item, then reply to it.';
 
 const say = (text: string): Reply => ({ type: 'text', text });
 
@@ -92,6 +97,7 @@ async function decide(context: Context, message: Incoming): Promise<Answer> {
 async function handleText(context: Context, text: string, replyTo?: string): Promise<Answer> {
   const { db, member } = context;
   if (/^help$/i.test(text)) return { reply: say(HELP) };
+  if (/^list$/i.test(text)) return list(context);
 
   if (/\b(password|passcode|pin)\b\s*(is\b|:|=)/i.test(text)) {
     return {
@@ -106,10 +112,10 @@ async function handleText(context: Context, text: string, replyTo?: string): Pro
 
   const target = replyTo ? text.match(/^move\s+to\s+(.+)/i)?.[1] : undefined;
   if (target) {
-    if (repliedTo) return fileUnder(context, repliedTo, target);
-    return {
-      reply: say('I can\'t tell which item you mean. Use "find", then reply to the result.'),
-    };
+    return repliedTo ? fileUnder(context, repliedTo, target) : { reply: say(WHICH_ITEM) };
+  }
+  if (/^delete$/i.test(text)) {
+    return repliedTo ? remove(context, repliedTo) : { reply: say(WHICH_ITEM) };
   }
   if (repliedTo && /^share with class\b/i.test(text)) {
     return { reply: say("Sharing with a class isn't ready yet. This stays just yours.") };
@@ -265,7 +271,30 @@ async function fileUnder(
   return { itemId: item.id, reply: say(`${verb} to ${category.name}${isNew}.`) };
 }
 
+// --- Deleting ---
+
+async function remove({ db, services }: Context, item: Item): Promise<Answer> {
+  await store.deleteItem(db, item.id);
+  if (!item.driveFileId) return { reply: say(`Deleted "${shorten(item.title, 80)}".`) };
+
+  // Drive last: if this fails, the database change is undone too.
+  await services.files.remove(item.driveFileId);
+  return {
+    reply: say(`Deleted ${item.title}. You can still restore it from Drive's trash for 30 days.`),
+  };
+}
+
 // --- Finding ---
+
+async function list({ db, member }: Context): Promise<Answer> {
+  const counts = await store.countItems(db, member.spaceId);
+  if (counts.length === 0) return { reply: say("You haven't saved anything yet.") };
+
+  const lines = counts.map(({ name, count }) => `• ${name ?? 'Not sorted yet'}: ${count}`);
+  const example = counts[0]?.name ?? 'laplace';
+  const text = ['You have saved:', ...lines, '', `Send *find ${example}* to look inside.`];
+  return { reply: say(shorten(text.join('\n'), MAX_NOTE_LENGTH)) };
+}
 
 async function find(context: Context, query: string): Promise<Answer> {
   const { db, member } = context;

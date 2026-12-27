@@ -20,7 +20,7 @@ Sorta:  [Laplace_slides.pdf]
 
 **Why it exists.** Course material arrives in busy WhatsApp groups and gets buried. Filing it into Drive by hand was tried first, and it was tedious enough to be worth automating.
 
-**Status.** First version, for one person. It is tested against a real Postgres and stand-ins for WhatsApp and Drive. It has not yet run against the live services.
+**Status.** First version, for one person, live since 27 December 2026 on WhatsApp's test number, Vercel, Neon and Google Drive.
 
 ## What it does
 
@@ -30,6 +30,8 @@ Sorta:  [Laplace_slides.pdf]
 | Send something unclear | Asks, with its best guesses first |
 | Reply `move to GET207` to an item | Moves it, in Drive too |
 | Send `find laplace slides` | Sends the file, or a list if several match |
+| Send `list` | Shows each category and how much is in it |
+| Reply `delete` to an item | Deletes it. Files go to Drive's trash for 30 days |
 | Send the same file again | Tells you where you already have it |
 | Send a password | Refuses to keep it |
 
@@ -97,7 +99,7 @@ erDiagram
 
 ### Choices worth explaining
 
-- **Files live in your own Google Drive.** It has free space, and you can browse it without Sorta or open the files in tools like NotebookLM. Postgres only remembers what each file is and where it went.
+- **Files live in your own Google Drive.** It has free space, and you can browse it without Sorta or open the files in tools like NotebookLM. Postgres remembers what each file is and where it went. Text notes are not files, so they live in Postgres.
 - **Sorta can't see the rest of your Drive.** It asks for Google's `drive.file` permission, which only covers files it created. That also means it can't use course folders you made by hand, so it makes its own inside a `Sorta` folder.
 - **Folders are found by name.** If you delete one, Sorta makes it again. If you rename one in Drive, Sorta starts a new one with the old name.
 - **It is saved completely or not at all.** Each message is one database transaction, and the upload is the last step. If Drive is down, Sorta says so and you send it again.
@@ -138,10 +140,10 @@ In the chat, `/file slides.pdf` sends a file and `/reply move to GET207` replies
 
 1. **Database.** Create a project on [Neon](https://neon.com). Put its connection string in `.env`, then run `npm run db:migrate` and `npm run db:setup`.
 2. **Google Drive.** In [Google Cloud](https://console.cloud.google.com), turn on the Drive API. Set up the consent screen in Personal mode if Google offers it. Otherwise choose External, add your home page and [privacy policy](PRIVACY.md) links under Branding, and publish the app before you log in: in Testing mode the login [expires after 7 days](https://support.google.com/cloud/answer/15549945). Create an OAuth client of type "Desktop app", add its id and secret to `.env`, and run `npm run google:login`.
-3. **WhatsApp.** Create an app at [Meta for Developers](https://developers.facebook.com) and add WhatsApp. Meta gives you a free test number that can message up to five people you list, so add yourself. Create a permanent token through a system user, because the first token shown expires quickly.
+3. **WhatsApp.** Create an app at [Meta for Developers](https://developers.facebook.com) and add WhatsApp. Meta gives you a free test number that can message up to five people you list, so add yourself. Create a permanent token through a system user, because the first token shown expires quickly. Give that user full control of the app, the WhatsApp account and the Messaging account, or replies fail with "Authorization Error".
 4. **Hosting.** Import the repository on [Vercel](https://vercel.com/new) and add every setting from `.env.example` except the two `OWNER_` ones.
 5. **Connect them.** In Meta's webhook settings, enter `https://<your-app>.vercel.app/webhook` and your verify token, then subscribe to `messages`. Add your privacy policy link under App settings and publish the app, because Meta may hold back messages until it is live.
-6. **Check it.** Run `npm run check`. It tests every setting and links your Meta app to your WhatsApp account, which Meta needs before it sends any messages.
+6. **Check it.** Run `npm run check -- <Messaging account id>`. It tests every setting and links your Meta app to your WhatsApp account, which Meta needs before it sends any messages.
 
 To leave the test number later, you need a phone number that isn't in use on WhatsApp.
 

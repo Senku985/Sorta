@@ -59,3 +59,16 @@ test('moving creates the new folder and leaves the old one', async () => {
   expect(google.folders.at(-1)?.name).toBe('GET207');
   expect(google.requests.at(-1)).toBe('PATCH /drive/v3/files/file-1');
 });
+
+test('deleting is fine with a file that is already gone, but not with other errors', async () => {
+  const failWith = (status: number) =>
+    vi.stubGlobal('fetch', async (url: string) =>
+      url.endsWith('/token')
+        ? Response.json({ access_token: 't', expires_in: 3600 })
+        : new Response('no', { status }),
+    );
+  failWith(404);
+  await expect(googleDrive(login).remove('file-1')).resolves.toBeUndefined();
+  failWith(500);
+  await expect(googleDrive(login).remove('file-1')).rejects.toThrow('Drive said 500');
+});

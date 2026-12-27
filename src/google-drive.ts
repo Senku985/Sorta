@@ -7,6 +7,14 @@ const ROOT_FOLDER = 'Sorta';
 
 export type GoogleLogin = { clientId: string; clientSecret: string; refreshToken: string };
 
+class DriveError extends Error {
+  readonly status: number;
+  constructor(status: number, details: string) {
+    super(`Drive said ${status}: ${details}`);
+    this.status = status;
+  }
+}
+
 /**
  * Keeps files in the owner's Drive as Sorta/<category>/<file>.
  *
@@ -40,7 +48,7 @@ export function googleDrive(login: GoogleLogin): FileStore {
     const headers = new Headers(options.headers);
     headers.set('authorization', `Bearer ${await accessToken()}`);
     const response = await fetch(url, { ...options, headers });
-    if (!response.ok) throw new Error(`Drive said ${response.status}: ${await response.text()}`);
+    if (!response.ok) throw new DriveError(response.status, await response.text());
     return response;
   }
 
@@ -90,6 +98,16 @@ export function googleDrive(login: GoogleLogin): FileStore {
         removeParents: parents.join(','),
       });
       await call(`${FILES}/${fileId}?${change}`, json('PATCH', {}));
+    },
+
+    // Goes to Drive's trash, where it can be restored for 30 days.
+    async remove(fileId) {
+      try {
+        await call(`${FILES}/${fileId}`, json('PATCH', { trashed: true }));
+      } catch (error) {
+        const isGone = error instanceof DriveError && error.status === 404;
+        if (!isGone) throw error;
+      }
     },
 
     async read(fileId) {

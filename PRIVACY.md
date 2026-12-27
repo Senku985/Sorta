@@ -20,15 +20,16 @@ Messages from anyone else are ignored and not saved.
 
 ## How it uses Google Drive
 
-Sorta asks for one Google permission, `drive.file`. It lets Sorta create files and folders, and open and move the ones it created. It can't see anything else in the Drive.
+Sorta asks for one Google permission, `drive.file`. It lets Sorta create files and folders, and open, move and trash the ones it created. It can't see anything else in the Drive.
 
 Sorta uses this access only to store, sort and send back the owner's files. It doesn't sell the data, use it for advertising, use it to train AI models, or share it with anyone beyond the services above that make the bot work.
 
 ## Removing data and access
 
+- Reply `delete` to anything in the chat. It is removed from the database, and files go to Google Drive's trash.
 - Delete files from Google Drive at any time.
 - Remove Sorta's access in your [Google Account's connections](https://myaccount.google.com/connections).
-- Notes and file details are deleted from the database by the person running Sorta.
+- Anything else in the database is deleted by the person running Sorta.
 
 ## Questions
 
